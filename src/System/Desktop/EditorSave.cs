@@ -105,7 +105,17 @@ internal static class EditorSave
         L(s, EditorError, 0); Changed(s);
     }
     private static void Failed(uint s, uint error)
-    { L(s, EditorError, error); L(s, EditorPrompt, L(s, PendingAction) != 0 ? 1u : 0); Changed(s); }
+    {
+        // A failed transaction retains the archive path for Ctrl-R. Release
+        // CreateDir's exclusive lock so recovery can open that drawer.
+        var w = L(s, SaveState);
+        if (w != 0 && L(w, DrawerLock) != 0)
+        {
+            DesktopDos.Unlock(L(s, Dos), L(w, DrawerLock));
+            L(w, DrawerLock, 0);
+        }
+        L(s, EditorError, error); L(s, EditorPrompt, L(s, PendingAction) != 0 ? 1u : 0); Changed(s);
+    }
 
     internal static void Request(uint s, bool saveAs)
     {
