@@ -18,23 +18,21 @@ internal static class DosShellNativeForegroundCore
         if (library.IsNull) return false;
         var capacity = 12 + lookup.PathLength * 2 + command.Arguments.Length;
         var line = dos.AllocateGuest(capacity);
-        var name = dos.AllocateGuest(8);
         var path = dos.AllocateGuest(512);
-        if (line.IsNull || name.IsNull || path.IsNull)
+        if (line.IsNull || path.IsNull)
         {
             if (line.IsNotNull) dos.FreeGuest(line, capacity);
-            if (name.IsNotNull) dos.FreeGuest(name, 8);
             if (path.IsNotNull) dos.FreeGuest(path, 512);
             PublicShellFileServices.SetError(library, DOS.Error.NoFreeStore);
             global::Amiga.Exec.CloseLibrary(library);
             return false;
         }
-        dos.WriteUInt32(name, 0, 0x45786563);
-        dos.WriteUInt32(name, 4, 0x75746500);
-        dos.Copy(name, line, 7);
-        dos.WriteUInt8(line, 7, (byte)' ');
-        dos.WriteUInt8(line, 8, (byte)'"');
-        var position = 9u;
+        const uint nameLength = 7;
+        var name = APTR.FromPointer(CString.ToUInt32("Execute"));
+        dos.Copy(name, line, nameLength);
+        dos.WriteUInt8(line, (int)nameLength, (byte)' ');
+        dos.WriteUInt8(line, (int)nameLength + 1, (byte)'"');
+        var position = nameLength + 2;
         for (var i = 0u; i < lookup.PathLength; i++)
         {
             var value = dos.ReadUInt8(lookup.ResolvedPath, (int)i);
@@ -51,7 +49,7 @@ internal static class DosShellNativeForegroundCore
         dos.WriteUInt8(line, (int)position, 0);
         var workspace = new ShellScriptLookupWorkspace(path, 512);
         var found = PublicShellCommandLookup.Find(ref dos, library, cli,
-            name, 7, in workspace, out var resolved);
+            name, nameLength, in workspace, out var resolved);
         var executed = false;
         if (found && resolved.Kind is not (ShellScriptLookupKind.NotFound or
             ShellScriptLookupKind.Malformed or ShellScriptLookupKind.Script))
@@ -60,18 +58,14 @@ internal static class DosShellNativeForegroundCore
             invocation.Line = line;
             invocation.LineLength = position;
             invocation.CommandName = name;
-            invocation.CommandNameLength = 7;
-            invocation.Arguments = new ShellScriptTextSlice(APTR.FromPointer(line.Raw + 8), position - 8);
-            var executable = default(ShellScriptLookupResult);
-            executable.ResolvedPath = path;
-            executable.PathLength = resolved.PathLength;
-            executable.Kind = resolved.Kind;
-            executed = Execute(dos, cli, in invocation, in executable,
+            invocation.CommandNameLength = nameLength;
+            invocation.Arguments = new ShellScriptTextSlice(APTR.FromPointer(line.Raw + nameLength + 1),
+                position - nameLength - 1);
+            executed = Execute(dos, cli, in invocation, in resolved,
                 input, output, error, out result);
         }
         var ioError = PublicShellFileServices.GetError(library);
         dos.FreeGuest(line, capacity);
-        dos.FreeGuest(name, 8);
         dos.FreeGuest(path, 512);
         PublicShellFileServices.SetError(library, (DOS.Error)ioError);
         global::Amiga.Exec.CloseLibrary(library);
@@ -86,15 +80,9 @@ internal static class DosShellNativeForegroundCore
         result = (int)ShellCommandResult.Error;
         var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
         if (library.IsNull) return false;
-        var path = dos.AllocateGuest(lookup.PathLength + 1);
-        if (path.IsNull)
-        {
-            PublicShellFileServices.SetError(library, DOS.Error.NoFreeStore);
-            global::Amiga.Exec.CloseLibrary(library);
-            return false;
-        }
-        dos.Copy(lookup.ResolvedPath, path, lookup.PathLength);
-        dos.WriteUInt8(path, (int)lookup.PathLength, 0);
+        // Public command lookup supplies a NUL-terminated name in the caller's
+        // workspace, which remains live through resident acquisition or LoadSeg.
+        var path = lookup.ResolvedPath;
         var resident = APTR.Null;
         var segment = BPTR.Null;
         var home = BPTR.Null;
@@ -116,10 +104,9 @@ internal static class DosShellNativeForegroundCore
             }
             if (home.IsNotNull) segment = NativeForegroundDosVectors.LoadSeg(library, path);
         }
-        var loadError = PublicShellFileServices.GetError(library);
-        dos.FreeGuest(path, lookup.PathLength + 1);
         if (segment.IsNull)
         {
+            var loadError = PublicShellFileServices.GetError(library);
             if (home.IsNotNull) PublicShellFileServices.UnLock(library, home);
             PublicShellFileServices.SetError(library, (DOS.Error)loadError);
             global::Amiga.Exec.CloseLibrary(library);
@@ -134,13 +121,11 @@ internal static class DosShellNativeForegroundCore
         var argumentCapacity = length + 2;
         var capacity = argumentCapacity + 512;
         var text = dos.AllocateGuest(capacity);
+        int ioError;
         if (text.IsNull)
         {
-            Release(ref dos, library, segment, resident);
-            if (home.IsNotNull) PublicShellFileServices.UnLock(library, home);
-            PublicShellFileServices.SetError(library, DOS.Error.NoFreeStore);
-            global::Amiga.Exec.CloseLibrary(library);
-            return false;
+            ioError = (int)DOS.Error.NoFreeStore;
+            goto FailAfterLoad;
         }
         if (length != 0) dos.Copy(arguments.Data, text, length);
         if (append) dos.WriteUInt8(text, (int)length++, (byte)'\n');
@@ -150,26 +135,16 @@ internal static class DosShellNativeForegroundCore
         if (command.CommandNameLength > 255 || command.CommandName.IsNull ||
             NativeForegroundDosVectors.GetProgramName(library, savedName, 256) == 0)
         {
-            var nameError = command.CommandNameLength > 255
+            ioError = command.CommandNameLength > 255
                 ? (int)DOS.Error.LineTooLong : PublicShellFileServices.GetError(library);
-            dos.FreeGuest(text, capacity);
-            Release(ref dos, library, segment, resident);
-            if (home.IsNotNull) PublicShellFileServices.UnLock(library, home);
-            PublicShellFileServices.SetError(library, (DOS.Error)nameError);
-            global::Amiga.Exec.CloseLibrary(library);
-            return false;
+            goto FailAfterLoad;
         }
         dos.Copy(command.CommandName, newName, command.CommandNameLength);
         dos.WriteUInt8(newName, (int)command.CommandNameLength, 0);
         if (NativeForegroundDosVectors.SetProgramName(library, newName) == 0)
         {
-            var nameError = PublicShellFileServices.GetError(library);
-            dos.FreeGuest(text, capacity);
-            Release(ref dos, library, segment, resident);
-            if (home.IsNotNull) PublicShellFileServices.UnLock(library, home);
-            PublicShellFileServices.SetError(library, (DOS.Error)nameError);
-            global::Amiga.Exec.CloseLibrary(library);
-            return false;
+            ioError = PublicShellFileServices.GetError(library);
+            goto FailAfterLoad;
         }
         var task = (Process*)dos.CurrentDosTask.Raw;
         var savedInput = NativeForegroundDosVectors.SelectInput(library, input);
@@ -187,7 +162,7 @@ internal static class DosShellNativeForegroundCore
         result = NativeForegroundDosVectors.RunCommand(library, segment,
             stack == 0 ? 4096 : unchecked(stack << 2), text, (int)length);
         commandLine->Module = savedModule;
-        var ioError = PublicShellFileServices.GetError(library);
+        ioError = PublicShellFileServices.GetError(library);
         if (home.IsNotNull)
         {
             var finishedHome = NativeForegroundDosVectors.SetProgramDir(library, savedHome);
@@ -202,6 +177,14 @@ internal static class DosShellNativeForegroundCore
         PublicShellFileServices.SetError(library, (DOS.Error)ioError);
         global::Amiga.Exec.CloseLibrary(library);
         return true;
+
+    FailAfterLoad:
+        if (text.IsNotNull) dos.FreeGuest(text, capacity);
+        Release(ref dos, library, segment, resident);
+        if (home.IsNotNull) PublicShellFileServices.UnLock(library, home);
+        PublicShellFileServices.SetError(library, (DOS.Error)ioError);
+        global::Amiga.Exec.CloseLibrary(library);
+        return false;
     }
 
     private static void Release(ref CopperSharpNativeDosPlatform dos,
