@@ -1,5 +1,8 @@
 using Amiga;
 using System;
+#if COPPEROS_NATIVE_SHELL
+using System.Runtime.InteropServices;
+#endif
 
 namespace CopperOS.Shell;
 
@@ -48,7 +51,32 @@ public static class ShellScriptSignalCodec
     public const uint Version = 1;
     public const uint Size = 24;
 
-    public static bool Initialize<TPlatform>(
+#if COPPEROS_NATIVE_SHELL
+    [StructLayout(LayoutKind.Sequential, Pack = 2, Size = (int)Size)]
+    private struct SignalRecord
+    {
+        public uint Magic;
+        public uint Version;
+        public ShellScriptSignalState State;
+    }
+
+    private static unsafe SignalRecord* GetRecord<TPlatform>(ref TPlatform platform, APTR record)
+        where TPlatform : struct, IShellPlatform
+    {
+        if (record.IsNull || !platform.IsMapped(record, Size)) return null;
+        var stored = (SignalRecord*)record.Raw;
+        return stored->Magic == Magic && stored->Version == Version ? stored : null;
+    }
+
+    private static unsafe SignalRecord* GetPendingRecord<TPlatform>(ref TPlatform platform, APTR record)
+        where TPlatform : struct, IShellPlatform
+    {
+        var stored = GetRecord(ref platform, record);
+        return stored != null && ValidFlags(stored->State.Pending) ? stored : null;
+    }
+#endif
+
+    public static unsafe bool Initialize<TPlatform>(
         ref TPlatform platform,
         APTR record,
         in ShellScriptSignalState initial)
@@ -57,20 +85,40 @@ public static class ShellScriptSignalCodec
         if (!ValidFlags(initial.Pending) || record.IsNull ||
             !platform.IsMapped(record, Size))
             return false;
-        platform.Clear(record, Size);
+#if COPPEROS_NATIVE_SHELL
+        var stored = (SignalRecord*)record.Raw;
+        stored->State.Pending = initial.Pending;
+        stored->State.Result = initial.Result;
+        stored->State.Sequence = initial.Sequence;
+        stored->State.AcknowledgedSequence = initial.AcknowledgedSequence;
+        stored->Version = Version;
+        stored->Magic = Magic;
+#else
         platform.WriteUInt32(record, 0, Magic);
         platform.WriteUInt32(record, 4, Version);
-        WriteState(ref platform, record, in initial);
+        platform.WriteUInt32(record, 8, (uint)initial.Pending);
+        platform.WriteUInt32(record, 12, unchecked((uint)initial.Result));
+        platform.WriteUInt32(record, 16, initial.Sequence);
+        platform.WriteUInt32(record, 20, initial.AcknowledgedSequence);
+#endif
         return true;
     }
 
-    public static bool TryRead<TPlatform>(
+    public static unsafe bool TryRead<TPlatform>(
         ref TPlatform platform,
         APTR record,
         out ShellScriptSignalState state)
         where TPlatform : struct, IShellPlatform
     {
         state = default;
+#if COPPEROS_NATIVE_SHELL
+        var stored = GetRecord(ref platform, record);
+        if (stored == null) return false;
+        state.Pending = stored->State.Pending;
+        state.Result = stored->State.Result;
+        state.Sequence = stored->State.Sequence;
+        state.AcknowledgedSequence = stored->State.AcknowledgedSequence;
+#else
         if (record.IsNull || !platform.IsMapped(record, Size) ||
             platform.ReadUInt32(record, 0) != Magic ||
             platform.ReadUInt32(record, 4) != Version)
@@ -80,36 +128,51 @@ public static class ShellScriptSignalCodec
         state.Result = unchecked((int)platform.ReadUInt32(record, 12));
         state.Sequence = platform.ReadUInt32(record, 16);
         state.AcknowledgedSequence = platform.ReadUInt32(record, 20);
+#endif
         return ValidFlags(state.Pending);
     }
 
-    public static bool TryRecord<TPlatform>(
+    public static unsafe bool TryRecord<TPlatform>(
         ref TPlatform platform,
         APTR record,
         in ShellScriptSignalEvent signal)
         where TPlatform : struct, IShellPlatform
     {
-        if (!ValidFlags(signal.Flags) ||
-            !TryRead(ref platform, record, out var state))
-            return false;
-        state.Pending = signal.Flags;
-        state.Result = signal.Result;
-        state.Sequence = signal.Sequence;
-        return WriteState(ref platform, record, in state);
+        if (!ValidFlags(signal.Flags)) return false;
+#if COPPEROS_NATIVE_SHELL
+        var stored = GetPendingRecord(ref platform, record);
+        if (stored == null) return false;
+        stored->State.Pending = signal.Flags;
+        stored->State.Result = signal.Result;
+        stored->State.Sequence = signal.Sequence;
+#else
+        if (!TryRead(ref platform, record, out _)) return false;
+        platform.WriteUInt32(record, 8, (uint)signal.Flags);
+        platform.WriteUInt32(record, 12, unchecked((uint)signal.Result));
+        platform.WriteUInt32(record, 16, signal.Sequence);
+#endif
+        return true;
     }
 
-    public static bool TryAcknowledge<TPlatform>(
+    public static unsafe bool TryAcknowledge<TPlatform>(
         ref TPlatform platform,
         APTR record,
         uint sequence)
         where TPlatform : struct, IShellPlatform
     {
+#if COPPEROS_NATIVE_SHELL
+        var stored = GetPendingRecord(ref platform, record);
+        if (stored == null || stored->State.Sequence != sequence) return false;
+        stored->State.Pending = ShellScriptSignalFlags.None;
+        stored->State.AcknowledgedSequence = sequence;
+#else
         if (!TryRead(ref platform, record, out var state) ||
             state.Sequence != sequence)
             return false;
-        state.Pending = ShellScriptSignalFlags.None;
-        state.AcknowledgedSequence = sequence;
-        return WriteState(ref platform, record, in state);
+        platform.WriteUInt32(record, 8, 0);
+        platform.WriteUInt32(record, 20, sequence);
+#endif
+        return true;
     }
 
     private static bool ValidFlags(ShellScriptSignalFlags flags) =>
@@ -117,20 +180,4 @@ public static class ShellScriptSignalCodec
             ShellScriptSignalFlags.CtrlC |
             ShellScriptSignalFlags.CtrlD |
             ShellScriptSignalFlags.Terminated)) == 0;
-
-    private static bool WriteState<TPlatform>(
-        ref TPlatform platform,
-        APTR record,
-        in ShellScriptSignalState state)
-        where TPlatform : struct, IShellPlatform
-    {
-        if (record.IsNull || !platform.IsMapped(record, Size) ||
-            !ValidFlags(state.Pending))
-            return false;
-        platform.WriteUInt32(record, 8, (uint)state.Pending);
-        platform.WriteUInt32(record, 12, unchecked((uint)state.Result));
-        platform.WriteUInt32(record, 16, state.Sequence);
-        platform.WriteUInt32(record, 20, state.AcknowledgedSequence);
-        return true;
-    }
 }

@@ -10,7 +10,7 @@ public sealed class ShellScriptSignalTests
     {
         EchoCommandTests.TestShellPlatform platform = new();
         APTR record = new(3000);
-        ShellScriptSignalState initial = default;
+        ShellScriptSignalState initial = new() { AcknowledgedSequence = 4 };
         Assert.True(ShellScriptSignalCodec.Initialize(
             ref platform, record, in initial));
         ShellScriptSignalEvent signal = new(
@@ -20,6 +20,8 @@ public sealed class ShellScriptSignalTests
 
         Assert.True(ShellScriptSignalCodec.TryRecord(
             ref platform, record, in signal));
+        Assert.True(ShellScriptSignalCodec.TryRead(ref platform, record, out var pending));
+        Assert.Equal(4u, pending.AcknowledgedSequence);
         Assert.True(ShellScriptSignalCodec.TryAcknowledge(
             ref platform, record, signal.Sequence));
         Assert.True(ShellScriptSignalCodec.TryRead(
