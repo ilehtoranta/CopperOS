@@ -127,9 +127,32 @@ public struct ShellScriptFrameState
 /// </summary>
 public static class ShellScriptFrameCodec
 {
+    private const int InputOffset = 16;
+    private const int DirectoryOffset = 28;
+    private const int CurrentLineOffset = 32;
+    private const int CurrentOffsetField = 36;
+    private const int FailureLimitOffset = 40;
+    private const int LastResultOffset = 44;
+    private const int QuitResultOffset = 48;
+    private const int ConditionOffset = 52;
+    private const int ControlOffset = 56;
+    private const int FlagsOffset = 60;
+    private const int LabelCountOffset = 64;
+    private const int ControlTopOffset = 68;
+    private const int InputStateOffset = 72;
+    private const int LabelTopOffset = 76;
+    private const int SignalStateOffset = 80;
+    private const int PendingCommandOffset = 84;
+    private const int PendingNextLineOffset = 88;
+    private const int PendingNextOffsetField = 92;
+    private const int ScriptKeyTemplateOffset = 104;
+    private const int ScriptKeyTemplateLengthOffset = 108;
+    private const int PromptExpansionOffset = 112;
+    private const int DeferredCommandOffset = 132;
+
     internal static ShellScriptFrameFlags ReadFlags<TMemory>(ref TMemory memory, APTR frame)
         where TMemory : struct, IAmigaGuestMemory =>
-        (ShellScriptFrameFlags)memory.ReadUInt32(frame, 60);
+        (ShellScriptFrameFlags)memory.ReadUInt32(frame, FlagsOffset);
 
     public const uint Magic = 0x5343_4652;
 	public const uint Version = 5;
@@ -145,8 +168,8 @@ public static class ShellScriptFrameCodec
         if (frame.IsNull || !platform.IsMapped(frame, Size))
             return false;
         platform.Clear(frame, Size);
-        WriteUInt32(ref platform, frame, 0, Magic);
-        WriteUInt32(ref platform, frame, 4, Version);
+        platform.WriteUInt32(frame, 0, Magic);
+        platform.WriteUInt32(frame, 4, Version);
         WriteState(ref platform, frame, in initial);
         return true;
     }
@@ -158,53 +181,62 @@ public static class ShellScriptFrameCodec
         where TPlatform : struct, IAmigaGuestMemory
     {
         state = default;
-        if (frame.IsNull || !platform.IsMapped(frame, Size) ||
-            platform.ReadUInt32(frame, 0) != Magic ||
-            platform.ReadUInt32(frame, 4) != Version)
+        if (!HasHeader(ref platform, frame))
             return false;
         state.Parent = APTR.FromPointer(platform.ReadUInt32(frame, 8));
         state.Cli = APTR.FromPointer(platform.ReadUInt32(frame, 12));
-        state.Input = BPTR.FromRaw(platform.ReadUInt32(frame, 16));
+        state.Input = BPTR.FromRaw(platform.ReadUInt32(frame, InputOffset));
         state.Output = BPTR.FromRaw(platform.ReadUInt32(frame, 20));
         state.Error = BPTR.FromRaw(platform.ReadUInt32(frame, 24));
         state.CurrentDirectory = BPTR.FromRaw(
-            platform.ReadUInt32(frame, 28));
-        state.CurrentLine = platform.ReadUInt32(frame, 32);
-        state.CurrentOffset = platform.ReadUInt32(frame, 36);
-        state.FailureLimit = platform.ReadUInt32(frame, 40);
-        state.LastResult = unchecked((int)platform.ReadUInt32(frame, 44));
-        state.QuitResult = unchecked((int)platform.ReadUInt32(frame, 48));
-        state.Condition = platform.ReadUInt32(frame, 52);
-        state.Control = (ShellScriptFrameControl)platform.ReadUInt32(frame, 56);
+            platform.ReadUInt32(frame, DirectoryOffset));
+        state.CurrentLine = platform.ReadUInt32(frame, CurrentLineOffset);
+        state.CurrentOffset = platform.ReadUInt32(frame, CurrentOffsetField);
+        state.FailureLimit = platform.ReadUInt32(frame, FailureLimitOffset);
+        state.LastResult = unchecked((int)platform.ReadUInt32(frame, LastResultOffset));
+        state.QuitResult = unchecked((int)platform.ReadUInt32(frame, QuitResultOffset));
+        state.Condition = platform.ReadUInt32(frame, ConditionOffset);
+        state.Control = (ShellScriptFrameControl)platform.ReadUInt32(frame, ControlOffset);
         state.Flags = ReadFlags(ref platform, frame);
-        state.LabelCount = platform.ReadUInt32(frame, 64);
-        state.ControlTop = APTR.FromPointer(platform.ReadUInt32(frame, 68));
-        state.InputState = APTR.FromPointer(platform.ReadUInt32(frame, 72));
-        state.LabelTop = APTR.FromPointer(platform.ReadUInt32(frame, 76));
-        state.SignalState = APTR.FromPointer(platform.ReadUInt32(frame, 80));
-		state.PendingCommand = APTR.FromPointer(platform.ReadUInt32(frame, 84));
-		state.PendingNextLine = platform.ReadUInt32(frame, 88);
-		state.PendingNextOffset = platform.ReadUInt32(frame, 92);
+        state.LabelCount = platform.ReadUInt32(frame, LabelCountOffset);
+        state.ControlTop = APTR.FromPointer(platform.ReadUInt32(frame, ControlTopOffset));
+        state.InputState = APTR.FromPointer(platform.ReadUInt32(frame, InputStateOffset));
+        state.LabelTop = APTR.FromPointer(platform.ReadUInt32(frame, LabelTopOffset));
+        state.SignalState = APTR.FromPointer(platform.ReadUInt32(frame, SignalStateOffset));
+		state.PendingCommand = APTR.FromPointer(platform.ReadUInt32(frame, PendingCommandOffset));
+		state.PendingNextLine = platform.ReadUInt32(frame, PendingNextLineOffset);
+		state.PendingNextOffset = platform.ReadUInt32(frame, PendingNextOffsetField);
 		state.ScriptArguments = APTR.FromPointer(platform.ReadUInt32(frame, 96));
 		state.ScriptArgumentLength = platform.ReadUInt32(frame, 100);
-		state.ScriptKeyTemplate = APTR.FromPointer(platform.ReadUInt32(frame, 104));
-		state.ScriptKeyTemplateLength = platform.ReadUInt32(frame, 108);
-		state.PromptExpansion.Phase = (ShellScriptPromptExpansionPhase)
-			platform.ReadUInt32(frame, 112);
-		state.PromptExpansion.Cursor.Position = platform.ReadUInt32(frame, 116);
-		state.PromptExpansion.TemplateLength = platform.ReadUInt32(frame, 120);
-		state.PromptExpansion.CaptureInput = BPTR.FromRaw(
-			platform.ReadUInt32(frame, 124));
-		state.PromptExpansion.CapturePathLength = platform.ReadUInt32(frame, 128);
-		state.DeferredCommand.Kind = (ShellScriptDeferredCommandKind)
-			platform.ReadUInt32(frame, 132);
-		state.DeferredCommand.Text.Data = APTR.FromPointer(
-			platform.ReadUInt32(frame, 136));
-		state.DeferredCommand.Text.Length = platform.ReadUInt32(frame, 140);
-		state.DeferredCommand.NextLine = platform.ReadUInt32(frame, 144);
-		state.DeferredCommand.NextOffset = platform.ReadUInt32(frame, 148);
-		return ValidPromptExpansion(in state.PromptExpansion) &&
-			ValidDeferredCommand(ref platform, in state.DeferredCommand);
+		state.ScriptKeyTemplate = APTR.FromPointer(platform.ReadUInt32(frame, ScriptKeyTemplateOffset));
+		state.ScriptKeyTemplateLength = platform.ReadUInt32(frame, ScriptKeyTemplateLengthOffset);
+		return TryReadContinuations(ref platform, frame, out state.PromptExpansion, out state.DeferredCommand);
+    }
+
+    private static bool HasHeader<TPlatform>(ref TPlatform platform, APTR frame)
+        where TPlatform : struct, IAmigaGuestMemory =>
+        frame.IsNotNull && platform.IsMapped(frame, Size) &&
+        platform.ReadUInt32(frame, 0) == Magic && platform.ReadUInt32(frame, 4) == Version;
+
+    private static bool ValidateFrame<TPlatform>(ref TPlatform platform, APTR frame)
+        where TPlatform : struct, IAmigaGuestMemory =>
+        HasHeader(ref platform, frame) && TryReadContinuations(ref platform, frame, out _, out _);
+
+    private static bool TryReadContinuations<TPlatform>(ref TPlatform platform, APTR frame,
+        out ShellScriptPromptExpansionState prompt, out ShellScriptDeferredCommandState deferred)
+        where TPlatform : struct, IAmigaGuestMemory
+    {
+        prompt.Phase = (ShellScriptPromptExpansionPhase)platform.ReadUInt32(frame, PromptExpansionOffset);
+        prompt.Cursor.Position = platform.ReadUInt32(frame, PromptExpansionOffset + 4);
+        prompt.TemplateLength = platform.ReadUInt32(frame, PromptExpansionOffset + 8);
+        prompt.CaptureInput = BPTR.FromRaw(platform.ReadUInt32(frame, PromptExpansionOffset + 12));
+        prompt.CapturePathLength = platform.ReadUInt32(frame, PromptExpansionOffset + 16);
+        deferred.Kind = (ShellScriptDeferredCommandKind)platform.ReadUInt32(frame, DeferredCommandOffset);
+        deferred.Text.Data = APTR.FromPointer(platform.ReadUInt32(frame, DeferredCommandOffset + 4));
+        deferred.Text.Length = platform.ReadUInt32(frame, DeferredCommandOffset + 8);
+        deferred.NextLine = platform.ReadUInt32(frame, DeferredCommandOffset + 12);
+        deferred.NextOffset = platform.ReadUInt32(frame, DeferredCommandOffset + 16);
+        return ValidPromptExpansion(in prompt) && ValidDeferredCommand(ref platform, in deferred);
     }
 
     /// <summary>Reads only the control-chain head for freestanding callers.</summary>
@@ -215,11 +247,9 @@ public static class ShellScriptFrameCodec
         where TPlatform : struct, IAmigaGuestMemory
     {
         controlTopRaw = 0;
-        if (frame.IsNull || !platform.IsMapped(frame, Size) ||
-            platform.ReadUInt32(frame, 0) != Magic ||
-            platform.ReadUInt32(frame, 4) != Version)
+        if (!HasHeader(ref platform, frame))
             return false;
-        controlTopRaw = platform.ReadUInt32(frame, 68);
+        controlTopRaw = platform.ReadUInt32(frame, ControlTopOffset);
         return true;
     }
 
@@ -229,10 +259,9 @@ public static class ShellScriptFrameCodec
         int result)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (!TryRead(ref platform, frame, out var state))
-            return false;
-        state.LastResult = result;
-        return WriteState(ref platform, frame, in state);
+        if (!ValidateFrame(ref platform, frame)) return false;
+        platform.WriteUInt32(frame, LastResultOffset, unchecked((uint)result));
+        return true;
     }
 
     public static bool TryRecordCondition<TPlatform>(
@@ -242,24 +271,21 @@ public static class ShellScriptFrameCodec
         uint conditionFalse)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (conditionFalse > 1 || !TryRead(ref platform, frame, out var state))
+        if (conditionFalse > 1 || !ValidateFrame(ref platform, frame))
             return false;
-        state.Condition = condition;
-        if (conditionFalse != 0)
-            state.Flags |= ShellScriptFrameFlags.ConditionFalse |
-                ShellScriptFrameFlags.Skipping;
-        else
-            state.Flags &= ~(ShellScriptFrameFlags.ConditionFalse |
-                ShellScriptFrameFlags.Skipping);
-        return WriteState(ref platform, frame, in state);
+        const ShellScriptFrameFlags mask = ShellScriptFrameFlags.ConditionFalse | ShellScriptFrameFlags.Skipping;
+        var flags = ReadFlags(ref platform, frame);
+        platform.WriteUInt32(frame, ConditionOffset, condition);
+        platform.WriteUInt32(frame, FlagsOffset, (uint)(conditionFalse != 0 ? flags | mask : flags & ~mask));
+        return true;
     }
 
     /// <summary>Refreshes the current process's borrowed directory lock.</summary>
     public static bool TrySetCurrentDirectory<TPlatform>(ref TPlatform platform,
         APTR frame, BPTR directory) where TPlatform : struct, IAmigaGuestMemory
     {
-        if (!TryRead(ref platform, frame, out _)) return false;
-        platform.WriteUInt32(frame, 28, directory.Raw);
+        if (!ValidateFrame(ref platform, frame)) return false;
+        platform.WriteUInt32(frame, DirectoryOffset, directory.Raw);
         return true;
     }
 
@@ -270,10 +296,10 @@ public static class ShellScriptFrameCodec
         uint condition)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (condition == 0 || !TryRead(ref platform, frame, out var state))
+        if (condition == 0 || !ValidateFrame(ref platform, frame))
             return false;
-        state.Condition = condition;
-        return WriteState(ref platform, frame, in state);
+        platform.WriteUInt32(frame, ConditionOffset, condition);
+        return true;
     }
 
     public static bool TryRecordControl<TPlatform>(
@@ -284,19 +310,21 @@ public static class ShellScriptFrameCodec
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (action is < ShellControlAction.Else or > ShellControlAction.Quit ||
-            !TryRead(ref platform, frame, out var state))
+            !ValidateFrame(ref platform, frame))
             return false;
-        state.Control = (ShellScriptFrameControl)action;
+        var flags = ReadFlags(ref platform, frame);
         if (action == ShellControlAction.Else)
-            state.Flags |= ShellScriptFrameFlags.ElseSeen;
+            flags |= ShellScriptFrameFlags.ElseSeen;
         if (action == ShellControlAction.Quit)
         {
-            state.Flags |= ShellScriptFrameFlags.QuitRequested;
-            state.QuitResult = returnCode;
+            flags |= ShellScriptFrameFlags.QuitRequested;
+            platform.WriteUInt32(frame, QuitResultOffset, unchecked((uint)returnCode));
         }
         if (action is ShellControlAction.EndCli or ShellControlAction.EndShell)
-            state.Flags |= ShellScriptFrameFlags.EndRequested;
-        return WriteState(ref platform, frame, in state);
+            flags |= ShellScriptFrameFlags.EndRequested;
+        platform.WriteUInt32(frame, ControlOffset, (uint)action);
+        platform.WriteUInt32(frame, FlagsOffset, (uint)flags);
+        return true;
     }
 
     public static bool TrySetFailureLimit<TPlatform>(
@@ -305,11 +333,12 @@ public static class ShellScriptFrameCodec
         uint failureLimit)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (failureLimit == 0 || !TryRead(ref platform, frame, out var state))
+        if (failureLimit == 0 || !ValidateFrame(ref platform, frame))
             return false;
-        state.FailureLimit = failureLimit;
-        state.Flags |= ShellScriptFrameFlags.FailureLimitSet;
-        return WriteState(ref platform, frame, in state);
+        platform.WriteUInt32(frame, FailureLimitOffset, failureLimit);
+        platform.WriteUInt32(frame, FlagsOffset,
+            (uint)(ReadFlags(ref platform, frame) | ShellScriptFrameFlags.FailureLimitSet));
+        return true;
     }
 
     public static bool TryAdvance<TPlatform>(
@@ -319,11 +348,10 @@ public static class ShellScriptFrameCodec
         uint offset)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (!TryRead(ref platform, frame, out var state))
-            return false;
-        state.CurrentLine = line;
-        state.CurrentOffset = offset;
-        return WriteState(ref platform, frame, in state);
+        if (!ValidateFrame(ref platform, frame)) return false;
+        platform.WriteUInt32(frame, CurrentLineOffset, line);
+        platform.WriteUInt32(frame, CurrentOffsetField, offset);
+        return true;
     }
 
     /// <summary>
@@ -336,22 +364,23 @@ public static class ShellScriptFrameCodec
         BPTR input)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (input.IsNull || !TryRead(ref platform, frame, out var state) ||
-            state.InputState.IsNotNull)
+        if (input.IsNull || !ValidateFrame(ref platform, frame) ||
+            platform.ReadUInt32(frame, InputStateOffset) != 0)
             return false;
-        state.Input = input;
-        state.CurrentLine = 1;
-        state.CurrentOffset = 0;
-        return WriteState(ref platform, frame, in state);
+        platform.WriteUInt32(frame, InputOffset, input.Raw);
+        platform.WriteUInt32(frame, CurrentLineOffset, 1);
+        platform.WriteUInt32(frame, CurrentOffsetField, 0);
+        return true;
     }
 
     public static bool TrySetInteractiveMode<TPlatform>(ref TPlatform platform,
         APTR frame, bool interactive) where TPlatform : struct, IAmigaGuestMemory
     {
-        if (!TryRead(ref platform, frame, out var state)) return false;
-        if (interactive) state.Flags |= ShellScriptFrameFlags.Interactive;
-        else state.Flags &= ~ShellScriptFrameFlags.Interactive;
-        return WriteState(ref platform, frame, in state);
+        if (!ValidateFrame(ref platform, frame)) return false;
+        var flags = ReadFlags(ref platform, frame);
+        platform.WriteUInt32(frame, FlagsOffset,
+            (uint)(interactive ? flags | ShellScriptFrameFlags.Interactive : flags & ~ShellScriptFrameFlags.Interactive));
+        return true;
     }
 
     public static bool TrySetControlTop<TPlatform>(
@@ -360,10 +389,9 @@ public static class ShellScriptFrameCodec
         APTR controlTop)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (!TryRead(ref platform, frame, out var state))
-            return false;
-        state.ControlTop = controlTop;
-        return WriteState(ref platform, frame, in state);
+        if (!ValidateFrame(ref platform, frame)) return false;
+        platform.WriteUInt32(frame, ControlTopOffset, controlTop.Raw);
+        return true;
     }
 
     /// <summary>Scalar control-head update for the freestanding path.</summary>
@@ -373,11 +401,8 @@ public static class ShellScriptFrameCodec
         uint controlTopRaw)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (frame.IsNull || !platform.IsMapped(frame, Size) ||
-            platform.ReadUInt32(frame, 0) != Magic ||
-            platform.ReadUInt32(frame, 4) != Version)
-            return false;
-        platform.WriteUInt32(frame, 68, controlTopRaw);
+        if (!HasHeader(ref platform, frame)) return false;
+        platform.WriteUInt32(frame, ControlTopOffset, controlTopRaw);
         return true;
     }
 
@@ -387,10 +412,9 @@ public static class ShellScriptFrameCodec
         APTR inputState)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (!TryRead(ref platform, frame, out var state))
-            return false;
-        state.InputState = inputState;
-        return WriteState(ref platform, frame, in state);
+        if (!ValidateFrame(ref platform, frame)) return false;
+        platform.WriteUInt32(frame, InputStateOffset, inputState.Raw);
+        return true;
     }
 
     /// <summary>Publishes the runner-owned template for one Execute .KEY line.</summary>
@@ -401,15 +425,15 @@ public static class ShellScriptFrameCodec
         uint templateLength)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (!TryRead(ref platform, frame, out var state) ||
+        if (!ValidateFrame(ref platform, frame) ||
             template.IsNull || templateLength == 0 ||
             templateLength >= 4096 ||
             template.Raw > uint.MaxValue - templateLength ||
             !platform.IsMapped(template, templateLength + 1))
             return false;
-        state.ScriptKeyTemplate = template;
-        state.ScriptKeyTemplateLength = templateLength;
-        return WriteState(ref platform, frame, in state);
+        platform.WriteUInt32(frame, ScriptKeyTemplateOffset, template.Raw);
+        platform.WriteUInt32(frame, ScriptKeyTemplateLengthOffset, templateLength);
+        return true;
     }
 
 	/// <summary>Publishes a typed interactive-prompt continuation snapshot.</summary>
@@ -420,10 +444,10 @@ public static class ShellScriptFrameCodec
 		where TPlatform : struct, IAmigaGuestMemory
 	{
 		if (!ValidPromptExpansion(in expansion) ||
-			!TryRead(ref platform, frame, out var state))
+			!ValidateFrame(ref platform, frame))
 			return false;
-		state.PromptExpansion = expansion;
-		return WriteState(ref platform, frame, in state);
+		WritePromptExpansion(ref platform, frame, in expansion);
+		return true;
 	}
 
     public static bool TrySetLabelTop<TPlatform>(
@@ -432,10 +456,9 @@ public static class ShellScriptFrameCodec
         APTR labelTop)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (!TryRead(ref platform, frame, out var state))
-            return false;
-        state.LabelTop = labelTop;
-        return WriteState(ref platform, frame, in state);
+        if (!ValidateFrame(ref platform, frame)) return false;
+        platform.WriteUInt32(frame, LabelTopOffset, labelTop.Raw);
+        return true;
     }
 
     public static bool TrySetSignalState<TPlatform>(
@@ -444,10 +467,9 @@ public static class ShellScriptFrameCodec
         APTR signalState)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (!TryRead(ref platform, frame, out var state))
-            return false;
-        state.SignalState = signalState;
-        return WriteState(ref platform, frame, in state);
+        if (!ValidateFrame(ref platform, frame)) return false;
+        platform.WriteUInt32(frame, SignalStateOffset, signalState.Raw);
+        return true;
     }
 
     /// <summary>Publishes or clears the external-command continuation.</summary>
@@ -461,12 +483,11 @@ public static class ShellScriptFrameCodec
     {
         if (continuation.IsNotNull && nextLine == 0)
             return false;
-        if (!TryRead(ref platform, frame, out var state))
-            return false;
-        state.PendingCommand = continuation;
-        state.PendingNextLine = continuation.IsNull ? 0 : nextLine;
-        state.PendingNextOffset = continuation.IsNull ? 0 : nextOffset;
-        return WriteState(ref platform, frame, in state);
+        if (!ValidateFrame(ref platform, frame)) return false;
+        platform.WriteUInt32(frame, PendingCommandOffset, continuation.Raw);
+        platform.WriteUInt32(frame, PendingNextLineOffset, continuation.IsNull ? 0 : nextLine);
+        platform.WriteUInt32(frame, PendingNextOffsetField, continuation.IsNull ? 0 : nextOffset);
+        return true;
     }
 
 	/// <summary>Stores or clears one deferred compound command.</summary>
@@ -477,10 +498,10 @@ public static class ShellScriptFrameCodec
 		where TPlatform : struct, IAmigaGuestMemory
 	{
 		if (!ValidDeferredCommand(ref platform, in deferred) ||
-			!TryRead(ref platform, frame, out var state))
+			!ValidateFrame(ref platform, frame))
 			return false;
-		state.DeferredCommand = deferred;
-		return WriteState(ref platform, frame, in state);
+		WriteDeferredCommand(ref platform, frame, in deferred);
+		return true;
 	}
 
     public static bool TryApplySignal<TPlatform>(
@@ -491,25 +512,27 @@ public static class ShellScriptFrameCodec
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (!ValidSignal(signal) ||
-            !TryRead(ref platform, frame, out var state))
+            !ValidateFrame(ref platform, frame))
             return false;
-        state.LastResult = result;
+        var flags = ReadFlags(ref platform, frame);
+        platform.WriteUInt32(frame, LastResultOffset, unchecked((uint)result));
         if ((signal & ShellScriptSignalFlags.Terminated) != 0)
         {
-            state.Flags &= ~ShellScriptFrameFlags.Active;
-            state.Flags |= ShellScriptFrameFlags.EndRequested;
+            flags &= ~ShellScriptFrameFlags.Active;
+            flags |= ShellScriptFrameFlags.EndRequested;
         }
         else if ((signal & (ShellScriptSignalFlags.Break |
                 ShellScriptSignalFlags.CtrlC)) != 0)
         {
-            state.Flags |= ShellScriptFrameFlags.QuitRequested;
-            state.QuitResult = result;
+            flags |= ShellScriptFrameFlags.QuitRequested;
+            platform.WriteUInt32(frame, QuitResultOffset, unchecked((uint)result));
         }
         else if ((signal & ShellScriptSignalFlags.CtrlD) != 0)
         {
-            state.Flags |= ShellScriptFrameFlags.EndRequested;
+            flags |= ShellScriptFrameFlags.EndRequested;
         }
-        return WriteState(ref platform, frame, in state);
+        platform.WriteUInt32(frame, FlagsOffset, (uint)flags);
+        return true;
     }
 
     public static bool TrySetBranchState<TPlatform>(
@@ -521,18 +544,10 @@ public static class ShellScriptFrameCodec
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (conditionFalse > 1 || skipping > 1 || elseSeen > 1 ||
-            !TryRead(ref platform, frame, out var state))
+            !ValidateFrame(ref platform, frame))
             return false;
-        var branchFlags = ShellScriptFrameFlags.ConditionFalse |
-            ShellScriptFrameFlags.Skipping | ShellScriptFrameFlags.ElseSeen;
-        state.Flags &= ~branchFlags;
-        if (conditionFalse != 0)
-            state.Flags |= ShellScriptFrameFlags.ConditionFalse;
-        if (skipping != 0)
-            state.Flags |= ShellScriptFrameFlags.Skipping;
-        if (elseSeen != 0)
-            state.Flags |= ShellScriptFrameFlags.ElseSeen;
-        return WriteState(ref platform, frame, in state);
+        WriteBranchFlags(ref platform, frame, conditionFalse, skipping, elseSeen);
+        return true;
     }
 
     /// <summary>Scalar branch-flag update for the freestanding path.</summary>
@@ -545,10 +560,15 @@ public static class ShellScriptFrameCodec
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (conditionFalse > 1 || skipping > 1 || elseSeen > 1 ||
-            frame.IsNull || !platform.IsMapped(frame, Size) ||
-            platform.ReadUInt32(frame, 0) != Magic ||
-            platform.ReadUInt32(frame, 4) != Version)
+            !HasHeader(ref platform, frame))
             return false;
+        WriteBranchFlags(ref platform, frame, conditionFalse, skipping, elseSeen);
+        return true;
+    }
+
+    private static void WriteBranchFlags<TPlatform>(ref TPlatform platform, APTR frame,
+        uint conditionFalse, uint skipping, uint elseSeen) where TPlatform : struct, IAmigaGuestMemory
+    {
         var flags = ReadFlags(ref platform, frame);
         var branchFlags = ShellScriptFrameFlags.ConditionFalse |
             ShellScriptFrameFlags.Skipping | ShellScriptFrameFlags.ElseSeen;
@@ -556,8 +576,7 @@ public static class ShellScriptFrameCodec
         if (conditionFalse != 0) flags |= ShellScriptFrameFlags.ConditionFalse;
         if (skipping != 0) flags |= ShellScriptFrameFlags.Skipping;
         if (elseSeen != 0) flags |= ShellScriptFrameFlags.ElseSeen;
-        platform.WriteUInt32(frame, 60, (uint)flags);
-        return true;
+        platform.WriteUInt32(frame, FlagsOffset, (uint)flags);
     }
 
     public static bool TryIncrementLabelCount<TPlatform>(
@@ -565,67 +584,67 @@ public static class ShellScriptFrameCodec
         APTR frame)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (!TryRead(ref platform, frame, out var state) ||
-            state.LabelCount == uint.MaxValue)
-            return false;
-        state.LabelCount++;
-        return WriteState(ref platform, frame, in state);
+        if (!ValidateFrame(ref platform, frame)) return false;
+        var count = platform.ReadUInt32(frame, LabelCountOffset);
+        if (count == uint.MaxValue) return false;
+        platform.WriteUInt32(frame, LabelCountOffset, count + 1);
+        return true;
     }
 
-    private static bool WriteState<TPlatform>(
+    private static void WriteState<TPlatform>(
         ref TPlatform platform,
         APTR frame,
         in ShellScriptFrameState state)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (frame.IsNull || !platform.IsMapped(frame, Size))
-            return false;
         platform.WriteUInt32(frame, 8, state.Parent.Raw);
         platform.WriteUInt32(frame, 12, state.Cli.Raw);
-        platform.WriteUInt32(frame, 16, state.Input.Raw);
+        platform.WriteUInt32(frame, InputOffset, state.Input.Raw);
         platform.WriteUInt32(frame, 20, state.Output.Raw);
         platform.WriteUInt32(frame, 24, state.Error.Raw);
-        platform.WriteUInt32(frame, 28, state.CurrentDirectory.Raw);
-        platform.WriteUInt32(frame, 32, state.CurrentLine);
-        platform.WriteUInt32(frame, 36, state.CurrentOffset);
-        platform.WriteUInt32(frame, 40, state.FailureLimit);
-        platform.WriteUInt32(frame, 44, unchecked((uint)state.LastResult));
-        platform.WriteUInt32(frame, 48, unchecked((uint)state.QuitResult));
-        platform.WriteUInt32(frame, 52, state.Condition);
-        platform.WriteUInt32(frame, 56, (uint)state.Control);
-        platform.WriteUInt32(frame, 60, (uint)state.Flags);
-        platform.WriteUInt32(frame, 64, state.LabelCount);
-        platform.WriteUInt32(frame, 68, state.ControlTop.Raw);
-        platform.WriteUInt32(frame, 72, state.InputState.Raw);
-        platform.WriteUInt32(frame, 76, state.LabelTop.Raw);
-        platform.WriteUInt32(frame, 80, state.SignalState.Raw);
-		platform.WriteUInt32(frame, 84, state.PendingCommand.Raw);
-		platform.WriteUInt32(frame, 88, state.PendingNextLine);
-		platform.WriteUInt32(frame, 92, state.PendingNextOffset);
+        platform.WriteUInt32(frame, DirectoryOffset, state.CurrentDirectory.Raw);
+        platform.WriteUInt32(frame, CurrentLineOffset, state.CurrentLine);
+        platform.WriteUInt32(frame, CurrentOffsetField, state.CurrentOffset);
+        platform.WriteUInt32(frame, FailureLimitOffset, state.FailureLimit);
+        platform.WriteUInt32(frame, LastResultOffset, unchecked((uint)state.LastResult));
+        platform.WriteUInt32(frame, QuitResultOffset, unchecked((uint)state.QuitResult));
+        platform.WriteUInt32(frame, ConditionOffset, state.Condition);
+        platform.WriteUInt32(frame, ControlOffset, (uint)state.Control);
+        platform.WriteUInt32(frame, FlagsOffset, (uint)state.Flags);
+        platform.WriteUInt32(frame, LabelCountOffset, state.LabelCount);
+        platform.WriteUInt32(frame, ControlTopOffset, state.ControlTop.Raw);
+        platform.WriteUInt32(frame, InputStateOffset, state.InputState.Raw);
+        platform.WriteUInt32(frame, LabelTopOffset, state.LabelTop.Raw);
+        platform.WriteUInt32(frame, SignalStateOffset, state.SignalState.Raw);
+		platform.WriteUInt32(frame, PendingCommandOffset, state.PendingCommand.Raw);
+		platform.WriteUInt32(frame, PendingNextLineOffset, state.PendingNextLine);
+		platform.WriteUInt32(frame, PendingNextOffsetField, state.PendingNextOffset);
 		platform.WriteUInt32(frame, 96, state.ScriptArguments.Raw);
 		platform.WriteUInt32(frame, 100, state.ScriptArgumentLength);
-		platform.WriteUInt32(frame, 104, state.ScriptKeyTemplate.Raw);
-		platform.WriteUInt32(frame, 108, state.ScriptKeyTemplateLength);
-		platform.WriteUInt32(frame, 112, (uint)state.PromptExpansion.Phase);
-		platform.WriteUInt32(frame, 116,
-			state.PromptExpansion.Cursor.Position);
-		platform.WriteUInt32(frame, 120,
-			state.PromptExpansion.TemplateLength);
-		platform.WriteUInt32(frame, 124,
-			state.PromptExpansion.CaptureInput.Raw);
-		platform.WriteUInt32(frame, 128,
-			state.PromptExpansion.CapturePathLength);
-		platform.WriteUInt32(frame, 132,
-			(uint)state.DeferredCommand.Kind);
-		platform.WriteUInt32(frame, 136,
-			state.DeferredCommand.Text.Data.Raw);
-		platform.WriteUInt32(frame, 140,
-			state.DeferredCommand.Text.Length);
-		platform.WriteUInt32(frame, 144,
-			state.DeferredCommand.NextLine);
-		platform.WriteUInt32(frame, 148,
-			state.DeferredCommand.NextOffset);
-        return true;
+		platform.WriteUInt32(frame, ScriptKeyTemplateOffset, state.ScriptKeyTemplate.Raw);
+		platform.WriteUInt32(frame, ScriptKeyTemplateLengthOffset, state.ScriptKeyTemplateLength);
+        WritePromptExpansion(ref platform, frame, in state.PromptExpansion);
+        WriteDeferredCommand(ref platform, frame, in state.DeferredCommand);
+    }
+
+    private static void WritePromptExpansion<TPlatform>(ref TPlatform platform, APTR frame,
+        in ShellScriptPromptExpansionState prompt) where TPlatform : struct, IAmigaGuestMemory
+    {
+        platform.WriteUInt32(frame, PromptExpansionOffset, (uint)prompt.Phase);
+        platform.WriteUInt32(frame, PromptExpansionOffset + 4, prompt.Cursor.Position);
+        platform.WriteUInt32(frame, PromptExpansionOffset + 8, prompt.TemplateLength);
+        platform.WriteUInt32(frame, PromptExpansionOffset + 12, prompt.CaptureInput.Raw);
+        platform.WriteUInt32(frame, PromptExpansionOffset + 16, prompt.CapturePathLength);
+    }
+
+    private static void WriteDeferredCommand<TPlatform>(ref TPlatform platform, APTR frame,
+        in ShellScriptDeferredCommandState deferred) where TPlatform : struct, IAmigaGuestMemory
+    {
+        platform.WriteUInt32(frame, DeferredCommandOffset, (uint)deferred.Kind);
+        platform.WriteUInt32(frame, DeferredCommandOffset + 4, deferred.Text.Data.Raw);
+        platform.WriteUInt32(frame, DeferredCommandOffset + 8, deferred.Text.Length);
+        platform.WriteUInt32(frame, DeferredCommandOffset + 12, deferred.NextLine);
+        platform.WriteUInt32(frame, DeferredCommandOffset + 16, deferred.NextOffset);
     }
 
 	private static bool ValidDeferredCommand<TPlatform>(
@@ -676,11 +695,4 @@ public static class ShellScriptFrameCodec
 		return expansion.CapturePathLength != 0;
 	}
 
-    private static void WriteUInt32<TPlatform>(
-        ref TPlatform platform,
-        APTR address,
-        int offset,
-        uint value)
-        where TPlatform : struct, IAmigaGuestMemory =>
-        platform.WriteUInt32(address, offset, value);
 }

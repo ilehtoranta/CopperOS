@@ -893,6 +893,37 @@ public sealed class ShellGuestMemoryParserTests
         Assert.False(ShellScriptFrameCodec.TrySetCurrentDirectory(ref memory, new APTR(1), new BPTR(38)));
     }
 
+    [Theory]
+    [InlineData(112)] // Prompt continuation phase.
+    [InlineData(132)] // Deferred command kind.
+    public void Scalar_frame_updates_validate_and_preserve_continuations(int corruptField)
+    {
+        var memory = new Memory(2048);
+        var frame = new APTR(256);
+        var initial = new ShellScriptFrameState
+        {
+            PromptExpansion = new() { Phase = ShellScriptPromptExpansionPhase.Expanding, TemplateLength = 5 },
+            DeferredCommand = new()
+            {
+                Kind = ShellScriptDeferredCommandKind.ConditionalAnd,
+                Text = new() { Data = new APTR(1024), Length = 3 },
+                NextLine = 2,
+            },
+        };
+        Assert.True(ShellScriptFrameCodec.Initialize(ref memory, frame, in initial));
+        var continuation = memory.Bytes.AsSpan((int)frame.Raw + 112, 40);
+        var saved = continuation.ToArray();
+        Assert.True(ShellScriptFrameCodec.TryAdvance(ref memory, frame, 2, 12));
+        Assert.True(ShellScriptFrameCodec.TryRecordResult(ref memory, frame, 5));
+        Assert.Equal(saved, continuation.ToArray());
+
+        memory.WriteUInt32(frame, corruptField, uint.MaxValue);
+        var corrupt = memory.Bytes.AsSpan((int)frame.Raw, (int)ShellScriptFrameCodec.Size).ToArray();
+        Assert.False(ShellScriptFrameCodec.TryAdvance(ref memory, frame, 3, 0));
+        Assert.False(ShellScriptFrameCodec.TryRecordResult(ref memory, frame, 10));
+        Assert.Equal(corrupt, memory.Bytes.AsSpan((int)frame.Raw, corrupt.Length).ToArray());
+    }
+
     [Fact]
     public void Parsers_accept_memory_only_platform_and_preserve_quoted_text()
     {
