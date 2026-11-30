@@ -1,5 +1,4 @@
 using Amiga;
-using CopperSharp.Sdk.Amiga;
 
 namespace CopperOS.Shell.Dos;
 
@@ -11,7 +10,6 @@ internal static class PublicShellTaskIdentity
     // both prevents a recycled address from identifying a different child
     // whether the parent detaches first or the child exits first.
     private const string Prefix = "CopperOS-cont-";
-    private const uint TemplateBytes = 24;
     public const uint NameBytes = 32;
 
     /// <summary>
@@ -19,19 +17,16 @@ internal static class PublicShellTaskIdentity
     /// MemList. The caller must keep <paramref name="owner"/> allocated until
     /// it stops polling, and must either attach or release the returned list.
     /// </summary>
-    public static bool TryReserve(APTR owner, APTR name, uint capacity, out APTR reservation)
+    public static unsafe bool TryReserve(APTR owner, APTR name, uint capacity, out APTR reservation)
     {
         reservation = APTR.Null;
         if (owner.IsNull || name.IsNull || capacity < NameBytes ||
             name.Raw > uint.MaxValue - NameBytes) return false;
-        var template = APTR.FromPointer(global::Amiga.Exec.AllocMem(TemplateBytes,
-            global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
-        if (template.IsNull) return false;
-        APTR.WriteUInt16(template, ExecLayout.MemList.NumberOfEntries, 1);
-        APTR.WriteUInt32(template, ExecLayout.MemList.FirstEntry, (uint)global::Amiga.Exec.MemoryFlags.Public);
-        APTR.WriteUInt32(template, ExecLayout.MemList.FirstEntry + 4, 4);
-        var list = global::Amiga.Exec.AllocEntry(template);
-        global::Amiga.Exec.FreeMem(template.Raw, TemplateBytes);
+        MemList template = default;
+        template.NumberOfEntries = 1;
+        template.FirstEntry.AddressOrRequirements = APTR.FromPointer((uint)global::Amiga.Exec.MemoryFlags.Public);
+        template.FirstEntry.Length = 4;
+        var list = global::Amiga.Exec.AllocEntry(APTR.FromPointer((uint)&template));
         // AllocEntry reports failure with bit 31 set, not only a null pointer.
         if (list.IsNull || (list.Raw & 0x80000000u) != 0) return false;
         var prefix = APTR.FromPointer(CString.ToUInt32(Prefix));
@@ -53,10 +48,10 @@ internal static class PublicShellTaskIdentity
     /// Transfers an unattached reservation to a child that is still blocked
     /// awaiting its startup message. Exec frees it when that task is removed.
     /// </summary>
-    public static void Attach(APTR child, APTR reservation)
+    public static unsafe void Attach(APTR child, APTR reservation)
     {
         global::Amiga.Exec.Forbid();
-        global::Amiga.Exec.AddHead(ExecTaskCodec.MemoryEntriesAddress(child), reservation);
+        global::Amiga.Exec.AddHead(APTR.FromPointer((uint)&((Amiga.Task*)child.Raw)->MemoryEntries), reservation);
         global::Amiga.Exec.Permit();
     }
 
