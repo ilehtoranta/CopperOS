@@ -1,4 +1,9 @@
 using Amiga;
+#if COPPEROS_NATIVE_TEMPLATES
+using TemplateText = Amiga.CString;
+#else
+using TemplateText = System.String;
+#endif
 
 namespace CopperOS.Shell;
 
@@ -6,7 +11,7 @@ namespace CopperOS.Shell;
 /// Fixed ReadArgs templates used by commands that have no caller-owned
 /// template storage.  The template is written into the supplied guest buffer
 /// and the result array follows its terminating NUL at a four-byte-aligned
-/// guest address. No managed strings or command-local lexer are involved.
+/// guest address. Native builds copy immutable C string literals directly into guest memory.
 /// </summary>
 internal enum ReadArgsCommandTemplate : byte
 {
@@ -94,16 +99,6 @@ internal static class ShellReadArgsResultCursorCodec
         cursor.Position == cursor.ByteLength;
 }
 
-// These templates are NUL-terminated guest byte strings. Keep their only
-// positional state in this named sequential writer record.
-[System.Runtime.InteropServices.StructLayout(
-    System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 2)]
-internal struct ShellReadArgsTemplateWriter
-{
-    internal APTR Buffer;
-    internal uint Position;
-}
-
 internal static class ReadArgsCommandSupport
 {
     public static bool Prepare<TPlatform>(
@@ -116,7 +111,8 @@ internal static class ReadArgsCommandSupport
         out uint templateLength)
         where TPlatform : struct, IShellPlatform
     {
-        templateLength = Length(template);
+        var data = GetTemplate(template);
+        templateLength = data.Length;
         resultArray = APTR.Null;
         var templateBytes = templateLength + 1;
         if (buffer.IsNull || resultBytes == 0 ||
@@ -134,7 +130,7 @@ internal static class ReadArgsCommandSupport
         if (padding > remaining || resultBytes > remaining - padding)
             return false;
 
-        Write(ref platform, buffer, template);
+        Write(ref platform, buffer, data);
         resultArray = APTR.FromPointer(resultAddress + padding);
         return true;
     }
@@ -147,623 +143,69 @@ internal static class ReadArgsCommandSupport
         out uint templateLength)
         where TPlatform : struct, IShellPlatform
     {
-        templateLength = Length(template);
+        var data = GetTemplate(template);
+        templateLength = data.Length;
         var templateBytes = templateLength + 1;
         if (buffer.IsNull || capacity < templateBytes ||
             buffer.Raw > uint.MaxValue - capacity ||
             !platform.IsMapped(buffer, capacity))
             return false;
-        Write(ref platform, buffer, template);
+        Write(ref platform, buffer, data);
         return true;
     }
 
-    private static uint Length(ReadArgsCommandTemplate template)
+    private readonly struct TemplateData(TemplateText text, uint length)
     {
-        switch (template)
-        {
-            case ReadArgsCommandTemplate.Empty: return 0;
-            case ReadArgsCommandTemplate.Stack: return 6;
-            case ReadArgsCommandTemplate.Failat: return 7;
-            case ReadArgsCommandTemplate.Fault: return 9;
-            case ReadArgsCommandTemplate.Quit: return 4;
-            case ReadArgsCommandTemplate.Name: return 6;
-            case ReadArgsCommandTemplate.Cls: return 7;
-            case ReadArgsCommandTemplate.Unsetenv: return 13;
-            case ReadArgsCommandTemplate.UnsetenvOptional: return 11;
-            case ReadArgsCommandTemplate.UnsetOptional: return 4;
-            case ReadArgsCommandTemplate.Set: return 15;
-            case ReadArgsCommandTemplate.SetOptional: return 13;
-            case ReadArgsCommandTemplate.Setenv: return 22;
-            case ReadArgsCommandTemplate.SetenvOptional: return 20;
-            case ReadArgsCommandTemplate.Alias: return 13;
-            case ReadArgsCommandTemplate.Ask: return 10;
-            case ReadArgsCommandTemplate.Prompt: return 8;
-            case ReadArgsCommandTemplate.Lab: return 5;
-            case ReadArgsCommandTemplate.Dir: return 3;
-            case ReadArgsCommandTemplate.Unalias: return 4;
-            case ReadArgsCommandTemplate.Skip: return 12;
-            case ReadArgsCommandTemplate.Path: return 44;
-            case ReadArgsCommandTemplate.If: return 66;
-            case ReadArgsCommandTemplate.Run: return 44;
-            case ReadArgsCommandTemplate.Resident: return 72;
-            case ReadArgsCommandTemplate.NewShell: return 11;
-            case ReadArgsCommandTemplate.Echo: return 41;
-            default: return 0;
-        }
+        public readonly TemplateText Text = text;
+        public readonly uint Length = length;
     }
 
-    private static void Write<TPlatform>(
-        ref TPlatform platform,
-        APTR buffer,
-        ReadArgsCommandTemplate template)
-        where TPlatform : struct, IShellPlatform
+    private static TemplateData GetTemplate(ReadArgsCommandTemplate template) => template switch
     {
-        var writer = new ShellReadArgsTemplateWriter { Buffer = buffer };
-        switch (template)
-        {
-            case ReadArgsCommandTemplate.Empty:
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Stack:
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'Z');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Failat:
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'C');
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Fault:
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Quit:
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'C');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Name:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Cls:
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Unsetenv:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'V');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.UnsetenvOptional:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'V');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.UnsetOptional:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Set:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'G');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.SetOptional:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'G');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Setenv:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'V');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'G');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.SetenvOptional:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'V');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'G');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Alias:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'G');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Ask:
-                AppendByte(ref platform, ref writer, (byte)'P');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'P');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Prompt:
-                AppendByte(ref platform, ref writer, (byte)'P');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'P');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Lab:
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'B');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Dir:
-                AppendByte(ref platform, ref writer, (byte)'D');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Unalias:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Skip:
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'B');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'B');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'C');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Path:
-                AppendByte(ref platform, ref writer, (byte)'P');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'H');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'D');
-                AppendByte(ref platform, ref writer, (byte)'D');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'H');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'W');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'V');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'Q');
-                AppendByte(ref platform, ref writer, (byte)'U');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.If:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'W');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'Q');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'G');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'G');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'V');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'X');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'Q');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Run:
-                AppendByte(ref platform, ref writer, (byte)'D');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'C');
-                AppendByte(ref platform, ref writer, (byte)'H');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'Q');
-                AppendByte(ref platform, ref writer, (byte)'U');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'C');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'P');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'C');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'D');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Resident:
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'V');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'D');
-                AppendByte(ref platform, ref writer, (byte)'D');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'P');
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'C');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'P');
-                AppendByte(ref platform, ref writer, (byte)'U');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'=');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'C');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'Y');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'D');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.NewShell:
-                AppendByte(ref platform, ref writer, (byte)'W');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'D');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'W');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-            case ReadArgsCommandTemplate.Echo:
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'A');
-                AppendByte(ref platform, ref writer, (byte)'G');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'M');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'F');
-                AppendByte(ref platform, ref writer, (byte)'I');
-                AppendByte(ref platform, ref writer, (byte)'R');
-                AppendByte(ref platform, ref writer, (byte)'S');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'L');
-                AppendByte(ref platform, ref writer, (byte)'E');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'N');
-                AppendByte(ref platform, ref writer, (byte)',');
-                AppendByte(ref platform, ref writer, (byte)'T');
-                AppendByte(ref platform, ref writer, (byte)'O');
-                AppendByte(ref platform, ref writer, (byte)'/');
-                AppendByte(ref platform, ref writer, (byte)'K');
-                AppendByte(ref platform, ref writer, 0);
-                return;
-        }
-    }
+        ReadArgsCommandTemplate.Empty => new("", 0),
+        ReadArgsCommandTemplate.Stack => new("SIZE/N", 6),
+        ReadArgsCommandTemplate.Failat => new("RCLIM/N", 7),
+        ReadArgsCommandTemplate.Fault => new("ERROR/N/M", 9),
+        ReadArgsCommandTemplate.Quit => new("RC/N", 4),
+        ReadArgsCommandTemplate.Name => new("NAME/A", 6),
+        ReadArgsCommandTemplate.Cls => new("RESET/S", 7),
+        ReadArgsCommandTemplate.Unsetenv => new("NAME/A,SAVE/S", 13),
+        ReadArgsCommandTemplate.UnsetenvOptional => new("NAME,SAVE/S", 11),
+        ReadArgsCommandTemplate.UnsetOptional => new("NAME", 4),
+        ReadArgsCommandTemplate.Set => new("NAME/A,STRING/F", 15),
+        ReadArgsCommandTemplate.SetOptional => new("NAME,STRING/F", 13),
+        ReadArgsCommandTemplate.Setenv => new("NAME/A,SAVE/S,STRING/F", 22),
+        ReadArgsCommandTemplate.SetenvOptional => new("NAME,SAVE/S,STRING/F", 20),
+        ReadArgsCommandTemplate.Alias => new("NAME,STRING/F", 13),
+        ReadArgsCommandTemplate.Ask => new("PROMPT/A/F", 10),
+        ReadArgsCommandTemplate.Prompt => new("PROMPT/F", 8),
+        ReadArgsCommandTemplate.Lab => new("LABEL", 5),
+        ReadArgsCommandTemplate.Dir => new("DIR", 3),
+        ReadArgsCommandTemplate.Unalias => new("NAME", 4),
+        ReadArgsCommandTemplate.Skip => new("LABEL,BACK/S", 12),
+        ReadArgsCommandTemplate.Path => new("PATH/M,ADD/S,SHOW/S,RESET/S,REMOVE/S,QUIET/S", 44),
+        ReadArgsCommandTemplate.If => new("NOT/S,WARN/S,ERROR/S,FAIL/S,,EQ/K,GT/K,GE/K,VAL/S,EXISTS/K,NOREQ/S", 66),
+        ReadArgsCommandTemplate.Run => new("DETACH/S,QUIET/S,STACK/K/N,PRI/K/N,COMMAND/F", 44),
+        ReadArgsCommandTemplate.Resident => new("NAME,FILE,ALIAS/K,REMOVE/S,ADD/S,REPLACE/S,PURE=FORCE/S,SYSTEM/S,DEFER/S", 72),
+        ReadArgsCommandTemplate.NewShell => new("WINDOW,FROM", 11),
+        ReadArgsCommandTemplate.Echo => new("MESSAGE/M,NOLINE/S,FIRST/K/N,LEN/K/N,TO/K", 41),
+        _ => default,
+    };
 
-    private static void AppendByte<TPlatform>(
-        ref TPlatform platform,
-        ref ShellReadArgsTemplateWriter writer,
-        byte value)
+    private static void Write<TPlatform>(ref TPlatform platform, APTR buffer, TemplateData template)
         where TPlatform : struct, IShellPlatform
     {
-        // The caller has validated the complete template and backing span.
-        platform.WriteUInt8(writer.Buffer, (int)writer.Position, value);
-        writer.Position++;
+#if COPPEROS_NATIVE_TEMPLATES
+        var address = APTR.FromPointer(CString.ToUInt32(template.Text));
+        if (address.IsNotNull)
+            platform.Copy(address, buffer, template.Length + 1);
+#else
+        var text = template.Text;
+        if (text is null) return;
+        for (var index = 0; index < text.Length; index++)
+            platform.WriteUInt8(buffer, index, (byte)text[index]);
+        platform.WriteUInt8(buffer, text.Length, 0);
+#endif
     }
 
     public static int CStringLength<TPlatform>(

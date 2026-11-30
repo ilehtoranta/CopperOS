@@ -13,7 +13,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- The production Shell uses the installed ROM DOS loader. The separate
          NativeRoot project retains the standalone qualification loader. -->
-    <DefineConstants>$(DefineConstants);COPPERSTART_ROM_DOS</DefineConstants>
+    <DefineConstants>$(DefineConstants);COPPERSTART_ROM_DOS;COPPEROS_NATIVE_TEMPLATES</DefineConstants>
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>1591</NoWarn>

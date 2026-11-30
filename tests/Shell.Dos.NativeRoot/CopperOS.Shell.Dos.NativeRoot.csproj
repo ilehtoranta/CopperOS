@@ -10,6 +10,7 @@
     <NoWarn>1591</NoWarn>
     <CopperOSUseLocalCopperSharp>true</CopperOSUseLocalCopperSharp>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);COPPEROS_NATIVE_TEMPLATES</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(CopperOSProbeSys)' == 'true'">
     <DefineConstants>$(DefineConstants);COPPEROS_PROBE_SYS</DefineConstants>
