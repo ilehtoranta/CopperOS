@@ -1,15 +1,23 @@
 using Amiga;
 using CopperSharp.Compiler;
 using CopperSharp.Sdk.Amiga;
+using System.Runtime.InteropServices;
 
 namespace CopperOS.Shell;
 
 /// <summary>Runs Shell argument parsing through public DOS and Exec services.</summary>
 public static class PublicShellArgumentServices
 {
-    private const uint HeaderSize = 16;
     private const uint Magic = 0x53415247; // SARG
     private const uint TokenBytes = 256;
+
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private struct ArgumentOwner
+    {
+        public uint Marker;
+        public APTR Arguments;
+        public uint Bytes;
+    }
 
     /// <summary>Consumes an already supplied command prefix through DOS buffered input.</summary>
     public static bool ConsumeInputPrefix(APTR dos, BPTR input, APTR source, uint length)
@@ -36,7 +44,7 @@ public static class PublicShellArgumentServices
     }
 
     /// <summary>Returns a Shell-owned opaque handle; results remain valid until Free.</summary>
-    public static APTR Read(APTR dos, APTR source, uint length, APTR template, APTR results)
+    public static unsafe APTR Read(APTR dos, APTR source, uint length, APTR template, APTR results)
     {
         if (dos.IsNull) return APTR.Null;
         if (length > int.MaxValue - 1 || (length != 0 &&
@@ -46,9 +54,8 @@ public static class PublicShellArgumentServices
             return APTR.Null;
         }
         var incomingError = PublicShellArgumentVectors.IoErr(dos);
-        var size = HeaderSize + length + 2;
-        var owner = APTR.FromPointer(global::Amiga.Exec.AllocMem(size,
-            global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
+        var size = (uint)sizeof(ArgumentOwner) + length + 2;
+        var owner = APTR.FromPointer(global::Amiga.Exec.AllocMem(size, global::Amiga.Exec.MemoryFlags.Public));
         if (owner.IsNull)
         {
             _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.NoFreeStore);
@@ -61,39 +68,41 @@ public static class PublicShellArgumentServices
             _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.NoFreeStore);
             return APTR.Null;
         }
-        var text = APTR.FromPointer(owner.Raw + HeaderSize);
-        for (var i = 0u; i < length; i++)
-            APTR.WriteUInt8(text, (int)i, APTR.ReadUInt8(source, (int)i));
+        var header = (ArgumentOwner*)owner.Raw;
+        var text = APTR.FromPointer(owner.Raw + (uint)sizeof(ArgumentOwner));
+        if (length != 0) global::Amiga.Exec.CopyMem(source, text, length);
         var inputLength = length;
         if (length == 0 || APTR.ReadUInt8(text, (int)length - 1) != (byte)'\n')
             APTR.WriteUInt8(text, (int)inputLength++, (byte)'\n');
-        APTR.WriteUInt32(arguments, DosLayout.RDArgs.Source + DosLayout.CSource.Buffer, text.Raw);
-        APTR.WriteUInt32(arguments, DosLayout.RDArgs.Source + DosLayout.CSource.Length, inputLength);
-        APTR.WriteUInt32(arguments, DosLayout.RDArgs.Source + DosLayout.CSource.CurrentCharacter, 0);
+        APTR.WriteUInt8(text, (int)inputLength, 0);
+        var rdArgs = (RDArgs*)arguments.Raw;
+        rdArgs->Source.Buffer = text;
+        rdArgs->Source.Length = (int)inputLength;
+        rdArgs->Source.CurrentCharacter = 0;
         _ = PublicShellArgumentVectors.SetIoErr(dos, incomingError);
         var parsed = PublicShellArgumentVectors.ReadArgs(dos, template, results, arguments);
         if (parsed.IsNull)
         {
-            var error = PublicShellArgumentVectors.IoErr(dos);
-            PublicShellArgumentVectors.FreeArgs(dos, arguments);
-            PublicShellArgumentVectors.FreeDosObject(dos, (uint)DosObjectType.RdArgs, arguments);
-            global::Amiga.Exec.FreeMem(owner.Raw, size);
-            _ = PublicShellArgumentVectors.SetIoErr(dos, error);
+            Release(dos, owner, arguments, size);
             return APTR.Null;
         }
-        APTR.WriteUInt32(owner, 0, Magic);
-        APTR.WriteUInt32(owner, 4, arguments.Raw);
-        APTR.WriteUInt32(owner, 8, size);
+        header->Marker = Magic;
+        header->Arguments = arguments;
+        header->Bytes = size;
         return owner;
     }
 
-    public static void Free(APTR dos, APTR owner)
+    public static unsafe void Free(APTR dos, APTR owner)
     {
-        if (dos.IsNull || owner.IsNull || APTR.ReadUInt32(owner, 0) != Magic) return;
+        var header = (ArgumentOwner*)owner.Raw;
+        if (dos.IsNull || owner.IsNull || header->Marker != Magic) return;
+        header->Marker = 0;
+        Release(dos, owner, header->Arguments, header->Bytes);
+    }
+
+    private static void Release(APTR dos, APTR owner, APTR arguments, uint size)
+    {
         var error = PublicShellArgumentVectors.IoErr(dos);
-        var arguments = APTR.FromPointer(APTR.ReadUInt32(owner, 4));
-        var size = APTR.ReadUInt32(owner, 8);
-        APTR.WriteUInt32(owner, 0, 0);
         PublicShellArgumentVectors.FreeArgs(dos, arguments);
         PublicShellArgumentVectors.FreeDosObject(dos, (uint)DosObjectType.RdArgs, arguments);
         global::Amiga.Exec.FreeMem(owner.Raw, size);
@@ -101,7 +110,7 @@ public static class PublicShellArgumentServices
     }
 
     /// <summary>Returns the raw cursor after the first public DOS ReadItem.</summary>
-    public static bool ReadFirstItem(APTR dos, APTR source, uint length, out uint consumed)
+    public static unsafe bool ReadFirstItem(APTR dos, APTR source, uint length, out uint consumed)
     {
         consumed = 0;
         if (dos.IsNull) return false;
@@ -121,12 +130,13 @@ public static class PublicShellArgumentServices
         }
         var buffer = APTR.FromPointer(memory.Raw + CSource.Size);
         var empty = APTR.FromPointer(memory.Raw + CSource.Size + TokenBytes);
-        var sourceRaw = source.Raw;
-        if (length == 0) sourceRaw = empty.Raw;
-        APTR.WriteUInt32(memory, DosLayout.CSource.Buffer, sourceRaw);
-        APTR.WriteUInt32(memory, DosLayout.CSource.Length, length);
+        var input = (CSource*)memory.Raw;
+        var inputBuffer = source;
+        if (length == 0) inputBuffer = empty;
+        input->Buffer = inputBuffer;
+        input->Length = (int)length;
         var kind = PublicShellArgumentVectors.ReadItem(dos, buffer, (int)TokenBytes, memory);
-        var cursor = APTR.ReadUInt32(memory, DosLayout.CSource.CurrentCharacter);
+        var cursor = unchecked((uint)input->CurrentCharacter);
         global::Amiga.Exec.FreeMem(memory.Raw, size);
         if (cursor > length)
         {
