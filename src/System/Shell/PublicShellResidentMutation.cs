@@ -1,18 +1,27 @@
 using Amiga;
 using CopperStart.Dos;
+using System.Runtime.InteropServices;
 
 namespace CopperOS.Shell.Dos;
 
 /// <summary>Classic resident command mutations through the public DOS vectors.</summary>
 internal static class PublicShellResidentMutation
 {
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private struct DeferredAddTags
+    {
+        public TagItem Name;
+        public TagItem File;
+        public TagItem Type;
+        public TagItem End;
+    }
+
     /// <summary>Checks the published DOS version and vector extent before using V50 tags.</summary>
-    public static bool SupportsDeferred(ref CopperSharpNativeDosPlatform memory)
+    public static bool SupportsDeferred()
     {
         var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
         if (dos.IsNull) return false;
-        var supported = memory.ReadUInt16(dos, ExecLayout.Library.Version) >= 50 &&
-            memory.ReadUInt16(dos, ExecLayout.Library.NegativeSize) >= -DosLvo.AddSegmentTagList;
+        var supported = PublicShellResidentServices.SupportsTagVector(dos, -DosLvo.AddSegmentTagList);
         global::Amiga.Exec.CloseLibrary(dos);
         return supported;
     }
@@ -34,24 +43,11 @@ internal static class PublicShellResidentMutation
         else if (CheckFile(ref memory, dos, request.File, true, out var pure) &&
             AdmitDeferred(dos, request.Output, pure, request.Force != 0))
         {
-            const uint bytes = 32;
-            var tags = memory.AllocateGuest(bytes);
-            if (tags.IsNull) PublicShellFileServices.SetError(dos, DOS.Error.NoFreeStore);
-            else
-            {
-                memory.WriteUInt32(tags, 0, (uint)DosAddSegmentTag.Name);
-                memory.WriteUInt32(tags, 4, request.Name.Raw);
-                memory.WriteUInt32(tags, 8, (uint)DosAddSegmentTag.FileName);
-                memory.WriteUInt32(tags, 12, request.File.Raw);
-                memory.WriteUInt32(tags, 16, (uint)DosAddSegmentTag.Type);
-                memory.WriteUInt32(tags, 20, request.System != 0 ? uint.MaxValue : 1u);
-                memory.WriteUInt32(tags, 24, 0);
-                memory.WriteUInt32(tags, 28, 0);
-                success = PublicShellResidentVectors.AddSegmentTagList(dos, tags) != 0;
-                var error = PublicShellFileServices.GetError(dos);
-                memory.FreeGuest(tags, bytes);
-                PublicShellFileServices.SetError(dos, (DOS.Error)error);
-            }
+            DeferredAddTags tags = default;
+            tags.Name = TagItem.Create((uint)DosAddSegmentTag.Name, request.Name.Raw);
+            tags.File = TagItem.Create((uint)DosAddSegmentTag.FileName, request.File.Raw);
+            tags.Type = TagItem.Create((uint)DosAddSegmentTag.Type, request.System != 0 ? uint.MaxValue : 1u);
+            success = PublicShellResidentVectors.AddSegmentTagList(dos, TagItem.AddressOf(ref tags.Name)) != 0;
         }
         var finalError = PublicShellFileServices.GetError(dos);
         if (!success) WriteFailure(ref memory, dos, request.Output, finalError);

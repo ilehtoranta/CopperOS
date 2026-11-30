@@ -1248,7 +1248,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		// Newer DOS implementations expose deferred segment creation as a
 		// public tag-list vector. The V40 ABI has no such vector.
 		if (request.Alias.IsNull && request.Defer != 0 && request.Add != 0 &&
-			PublicShellResidentMutation.SupportsDeferred(ref dos))
+			PublicShellResidentMutation.SupportsDeferred())
 			return PublicShellResidentMutation.AddDeferred(ref dos, in request);
 		if (request.Alias.IsNull && request.Defer == 0 &&
 			(request.Remove != 0 || request.Add != 0 || request.Replace != 0))

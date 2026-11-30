@@ -2,6 +2,7 @@ using Amiga;
 using CopperSharp.Compiler;
 using CopperSharp.Sdk.Amiga;
 using CopperStart.Dos;
+using System.Runtime.InteropServices;
 
 namespace CopperOS.Shell.Dos;
 
@@ -10,6 +11,17 @@ internal static class PublicShellResidentListing
 {
     private const uint OutputBytes = 1024;
     private const uint OutputHeaderBytes = 16;
+
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private unsafe struct ListingTags
+    {
+        public TagItem MatchPattern;
+        public TagItem From;
+        public TagItem System;
+        public TagItem Load;
+        public TagItem End;
+        public fixed byte Pattern[32];
+    }
 
     private struct BufferedWriter : IShellResidentListWriter
     {
@@ -55,33 +67,25 @@ internal static class PublicShellResidentListing
         { for (var i = 0u; i < size; i++) WriteUInt8(destination, (int)i, ReadUInt8(source, (int)i)); }
     }
 
-    public static bool List(ref DosShellNativePlatform shell, APTR cli, BPTR output, uint includeSystem)
+    public static unsafe bool List(ref DosShellNativePlatform shell, APTR cli, BPTR output, uint includeSystem)
     {
         if (cli.IsNull || output.IsNull || includeSystem > 1) return false;
         var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
         if (dos.IsNull) return false;
         var memory = new CopperSharpNativeDosPlatform();
-        var modern = memory.ReadUInt16(dos, ExecLayout.Library.Version) >= 50 &&
-            memory.ReadUInt16(dos, ExecLayout.Library.NegativeSize) >= 1008;
-        var tags = APTR.Null;
+        var modern = PublicShellResidentServices.SupportsTagVector(dos, -DosLvo.FindSegmentTagList);
+        ListingTags tags = default;
         var error = DOS.Error.None;
         if (modern)
         {
-            tags = APTR.FromPointer(global::Amiga.Exec.AllocMem(72,
-                global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
-            if (tags.IsNull) error = DOS.Error.NoFreeStore;
-            else
-            {
-                var pattern = APTR.FromPointer(tags.Raw + 40);
-                var expression = APTR.FromPointer(CString.ToUInt32("#?"));
-                if (ResidentListingDosVectors.ParsePatternNoCase(dos, expression, pattern, 32) < 0)
-                    error = (DOS.Error)PublicShellFileServices.GetError(dos);
-                memory.WriteUInt32(tags, 0, (uint)DosFindSegmentTag.MatchPattern);
-                memory.WriteUInt32(tags, 4, pattern.Raw);
-                memory.WriteUInt32(tags, 8, (uint)DosFindSegmentTag.From);
-                memory.WriteUInt32(tags, 16, (uint)DosFindSegmentTag.System);
-                memory.WriteUInt32(tags, 24, (uint)DosFindSegmentTag.Load);
-            }
+            var pattern = APTR.FromPointer((uint)tags.Pattern);
+            var expression = APTR.FromPointer(CString.ToUInt32("#?"));
+            if (ResidentListingDosVectors.ParsePatternNoCase(dos, expression, pattern, 32) < 0)
+                error = (DOS.Error)PublicShellFileServices.GetError(dos);
+            tags.MatchPattern = TagItem.Create((uint)DosFindSegmentTag.MatchPattern, pattern.Raw);
+            tags.From.Tag = (uint)DosFindSegmentTag.From;
+            tags.System.Tag = (uint)DosFindSegmentTag.System;
+            tags.Load.Tag = (uint)DosFindSegmentTag.Load;
         }
         var snapshot = APTR.Null;
         var capacity = 2048u;
@@ -93,7 +97,7 @@ internal static class PublicShellResidentListing
             if (snapshot.IsNull) { error = DOS.Error.NoFreeStore; break; }
             used = 0;
             global::Amiga.Exec.Forbid();
-            var status = modern ? CaptureTagged(ref memory, dos, tags, snapshot, capacity, ref used) :
+            var status = modern ? CaptureTagged(ref memory, dos, ref tags, snapshot, capacity, ref used) :
                 CaptureV40(ref memory, dos, snapshot, capacity, ref used);
             var capturedError = PublicShellFileServices.GetError(dos);
             global::Amiga.Exec.Permit();
@@ -131,7 +135,6 @@ internal static class PublicShellResidentListing
             if (!success && error == DOS.Error.None) error = (DOS.Error)PublicShellFileServices.GetError(dos);
         }
         if (snapshot.IsNotNull) global::Amiga.Exec.FreeMem(snapshot.Raw, capacity);
-        if (tags.IsNotNull) global::Amiga.Exec.FreeMem(tags.Raw, 72);
         if (!success && error == DOS.Error.None) error = DOS.Error.ObjectWrongType;
         PublicShellFileServices.SetError(dos, error);
         global::Amiga.Exec.CloseLibrary(dos);
@@ -141,14 +144,14 @@ internal static class PublicShellResidentListing
     // V40 has no public way to enumerate unknown names. Its SDK RootNode and
     // DosInfo layouts expose the resident-list head at di_NetHand. Isolate
     // that compatibility fallback here; V50 uses FindSegmentTagList instead.
-    private static int CaptureV40(ref CopperSharpNativeDosPlatform memory, APTR dos,
+    private static unsafe int CaptureV40(ref CopperSharpNativeDosPlatform memory, APTR dos,
         APTR snapshot, uint capacity, ref uint used)
     {
-        var root = APTR.FromPointer(memory.ReadUInt32(dos, DosLayout.DosLibrary.Root));
+        var root = ((DosLibrary*)dos.Raw)->Root;
         if (root.IsNull || !memory.IsMapped(root, DosLayout.RootNode.Info + 4)) return 2;
-        var info = BPTR.FromRaw(memory.ReadUInt32(root, DosLayout.RootNode.Info)).Address;
+        var info = ((RootNode*)root.Raw)->Info.Address;
         if (info.IsNull || !memory.IsMapped(info, DosLayout.DosInfo.NetworkHandler + 4)) return 2;
-        var next = BPTR.FromRaw(memory.ReadUInt32(info, DosLayout.DosInfo.NetworkHandler));
+        var next = BPTR.FromRaw(((DosInfo*)info.Raw)->NetworkHandler.Raw);
         while (next.IsNotNull)
         {
             var entry = next.Address;
@@ -160,18 +163,19 @@ internal static class PublicShellResidentListing
     }
 
     private static int CaptureTagged(ref CopperSharpNativeDosPlatform memory, APTR dos,
-        APTR tags, APTR snapshot, uint capacity, ref uint used)
+        ref ListingTags tags, APTR snapshot, uint capacity, ref uint used)
     {
         // The tag API enumerates ordinary and system entries separately.
         // Find the first of each, then follow the public Segment links so
         // entries of the two kinds keep their actual list order.
-        memory.WriteUInt32(tags, 12, 0);
-        memory.WriteUInt32(tags, 20, 0);
-        var ordinary = PublicShellResidentVectors.FindSegmentTagList(dos, tags);
+        tags.From.Data = 0;
+        tags.System.Data = 0;
+        var tagList = TagItem.AddressOf(ref tags.MatchPattern);
+        var ordinary = PublicShellResidentVectors.FindSegmentTagList(dos, tagList);
         var error = PublicShellFileServices.GetError(dos);
         if (ordinary.IsNull && error != 0 && error != (int)DOS.Error.ObjectNotFound) return 2;
-        memory.WriteUInt32(tags, 20, 1);
-        var system = PublicShellResidentVectors.FindSegmentTagList(dos, tags);
+        tags.System.Data = 1;
+        var system = PublicShellResidentVectors.FindSegmentTagList(dos, tagList);
         error = PublicShellFileServices.GetError(dos);
         if (system.IsNull && error != 0 && error != (int)DOS.Error.ObjectNotFound) return 2;
         var head = ordinary.IsNotNull ? ordinary : system;

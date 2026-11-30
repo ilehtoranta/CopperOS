@@ -1,12 +1,28 @@
 using Amiga;
 using CopperSharp.Compiler;
 using CopperSharp.Sdk.Amiga;
+using System.Runtime.InteropServices;
 
 namespace CopperOS.Shell.Dos;
 
 /// <summary>Acquire a public DOS resident Segment for one Shell command.</summary>
 internal static class PublicShellResidentServices
 {
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private struct DeferredLookupTags
+    {
+        public TagItem Name;
+        public TagItem System;
+        public TagItem Load;
+        public TagItem End;
+    }
+
+    internal static unsafe bool SupportsTagVector(APTR dos, int negativeSize)
+    {
+        var library = (Library*)dos.Raw;
+        return library->Version >= 50 && library->NegativeSize >= negativeSize;
+    }
+
     public static bool Contains<TMemory>(ref TMemory memory, APTR dos, APTR name,
         bool ignoreInternal = false)
         where TMemory : struct, IAmigaGuestMemory
@@ -37,35 +53,17 @@ internal static class PublicShellResidentServices
         // that expose the V50 tag-list extension may materialize one before
         // we re-find and acquire it under Forbid. The load can perform I/O,
         // so it must not run while scheduling is forbidden.
-        if (memory.ReadUInt16(dos, ExecLayout.Library.Version) < 50 ||
-            memory.ReadUInt16(dos, ExecLayout.Library.NegativeSize) < 1008)
+        if (!SupportsTagVector(dos, -DosLvo.FindSegmentTagList))
         {
             PublicShellFileServices.SetError(dos, DOS.Error.InvalidResidentLibrary);
             return BPTR.Null;
         }
-        var tags = APTR.FromPointer(global::Amiga.Exec.AllocMem(32,
-            global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
-        if (tags.IsNull)
-        {
-            PublicShellFileServices.SetError(dos, DOS.Error.NoFreeStore);
-            return BPTR.Null;
-        }
-        memory.WriteUInt32(tags, 0, (uint)DosFindSegmentTag.Name);
-        memory.WriteUInt32(tags, 4, name.Raw);
-        memory.WriteUInt32(tags, 8, (uint)DosFindSegmentTag.System);
-        memory.WriteUInt32(tags, 12, unchecked((uint)system));
-        memory.WriteUInt32(tags, 16, (uint)DosFindSegmentTag.Load);
-        memory.WriteUInt32(tags, 20, 1);
-        memory.WriteUInt32(tags, 24, 0);
-        memory.WriteUInt32(tags, 28, 0);
-        var loaded = PublicShellResidentVectors.FindSegmentTagList(dos, tags);
-        var error = PublicShellFileServices.GetError(dos);
-        global::Amiga.Exec.FreeMem(tags.Raw, 32);
-        if (loaded.IsNull)
-        {
-            PublicShellFileServices.SetError(dos, (DOS.Error)error);
-            return BPTR.Null;
-        }
+        DeferredLookupTags tags = default;
+        tags.Name = TagItem.Create((uint)DosFindSegmentTag.Name, name.Raw);
+        tags.System = TagItem.Create((uint)DosFindSegmentTag.System, unchecked((uint)system));
+        tags.Load = TagItem.Create((uint)DosFindSegmentTag.Load, 1);
+        var loaded = PublicShellResidentVectors.FindSegmentTagList(dos, TagItem.AddressOf(ref tags.Name));
+        if (loaded.IsNull) return BPTR.Null;
         segment = FindAndAcquire(ref memory, dos, name, out resident,
             out needsLoad, out system);
         if (segment.IsNull && needsLoad)
