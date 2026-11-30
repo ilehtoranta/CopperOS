@@ -14,8 +14,9 @@ public interface IShellLocalVariableListPlatform : IShellRunnerMemory
 public static class ShellLocalVariableList
 {
     private const uint MaximumEntries = 4096;
-    private const uint MaximumNameLength = 255;
-    private const uint ScratchSize = 19;
+    private const uint NameScanBytes = 256;
+    private const uint ValueColumn = 18;
+    private const uint ScratchSize = ValueColumn + 1;
 
     public static bool Write<TPlatform>(ref TPlatform platform, APTR cli, BPTR output, bool aliases)
         where TPlatform : struct, IShellLocalVariableListPlatform
@@ -27,14 +28,14 @@ public static class ShellLocalVariableList
             DosProcessCodec.ReadCommandLineInterface(ref platform, process).Address != cli)
             return Fail(ref platform, DOS.Error.ObjectWrongType);
         var list = DosProcessCodec.LocalVariablesAddress(process);
-        if (list.Raw > uint.MaxValue - 12 || !platform.IsMapped(list, 12))
+        if (list.Raw > uint.MaxValue - MinList.Size || !platform.IsMapped(list, MinList.Size))
             return Fail(ref platform, DOS.Error.ObjectWrongType);
-        var current = APTR.FromPointer(platform.ReadUInt32(list, 0));
-        var tail = platform.ReadUInt32(list, 4);
-        var tailPrevious = platform.ReadUInt32(list, 8);
-        if (current.IsNull && tail == 0 && tailPrevious == 0)
+        var current = LayersMinListCodec.ReadHead(ref platform, list);
+        var tail = LayersMinListCodec.ReadTail(ref platform, list);
+        var tailPrevious = LayersMinListCodec.ReadTailPred(ref platform, list);
+        if (current.IsNull && tail.IsNull && tailPrevious.IsNull)
         { platform.SetVariableListError(DOS.Error.None); return true; }
-        if (current.IsNull || tail != 0 || tailPrevious == 0)
+        if (current.IsNull || tail.IsNotNull || tailPrevious.IsNull)
             return Fail(ref platform, DOS.Error.ObjectWrongType);
         var scratch = platform.AllocateRunnerMemory(ScratchSize);
         if (scratch.IsNull || scratch.Raw > uint.MaxValue - ScratchSize || !platform.IsMapped(scratch, ScratchSize))
@@ -42,48 +43,48 @@ public static class ShellLocalVariableList
             if (scratch.IsNotNull) platform.FreeRunnerMemory(scratch, ScratchSize);
             return Fail(ref platform, DOS.Error.NoFreeStore);
         }
-        for (var i = 0; i < 18; i++) platform.WriteUInt8(scratch, i, (byte)' ');
-        platform.WriteUInt8(scratch, 18, (byte)'\n');
-        var sentinel = list.Raw + 4;
-        var previous = list.Raw;
-        var valid = true;
+        for (var i = 0; i < ValueColumn; i++) platform.WriteUInt8(scratch, i, (byte)' ');
+        platform.WriteUInt8(scratch, (int)ValueColumn, (byte)'\n');
+        var newline = APTR.FromPointer(scratch.Raw + ValueColumn);
+        var sentinel = LayersMinListCodec.TailAddress(list);
+        var previous = list;
+        var entryType = aliases ? LocalVariableType.Alias : LocalVariableType.Variable;
         var ioFailed = false;
         var count = 0u;
-        while (current.Raw != sentinel && count++ < MaximumEntries)
+        while (current != sentinel && count++ < MaximumEntries)
         {
-            if (!DosLocalVarCodec.IsMapped(ref platform, current)) { valid = false; break; }
-            var variable = DosLocalVarCodec.Read(ref platform, current);
-            if (variable.Node.Predecessor.Raw != previous || variable.Node.Successor.IsNull)
-            { valid = false; break; }
-            if (variable.Node.Type == (aliases ? (byte)LocalVariableType.Alias : (byte)LocalVariableType.Variable))
+            if (!DosLocalVarCodec.IsMapped(ref platform, current) ||
+                ExecNodeCodec.ReadPredecessor(ref platform, current) != previous) break;
+            var next = ExecNodeCodec.ReadSuccessor(ref platform, current);
+            if (next.IsNull) break;
+            if ((byte)ExecNodeCodec.ReadType(ref platform, current) == (byte)entryType)
             {
-                var name = variable.Node.Name.Address;
-                var nameLength = 0u;
-                if (name.IsNull) { valid = false; break; }
-                while (nameLength <= MaximumNameLength)
-                {
-                    if (name.Raw > uint.MaxValue - nameLength ||
-                        !platform.IsMapped(APTR.FromPointer(name.Raw + nameLength), 1)) { valid = false; break; }
-                    if (platform.ReadUInt8(name, (int)nameLength) == 0) break;
-                    nameLength++;
-                }
-                if (!valid || nameLength == 0 || nameLength > MaximumNameLength || variable.Length > int.MaxValue ||
-                    (variable.Length != 0 && (variable.Value.IsNull || variable.Value.Raw > uint.MaxValue - variable.Length ||
-                     !platform.IsMapped(variable.Value, variable.Length)))) { valid = false; break; }
-                var padding = nameLength < 18 ? 18 - nameLength : 1;
+                var name = ExecNodeCodec.ReadName(ref platform, current).Address;
+                if (!CStringCodec.TryReadLength(ref platform, name, NameScanBytes, out var nameLength) ||
+                    nameLength == 0) break;
+#if COPPEROS_PACKAGED_SDK
+                var variable = DosLocalVarCodec.Read(ref platform, current);
+                var value = variable.Value;
+                var length = variable.Length;
+#else
+                var value = DosLocalVarCodec.ReadValue(ref platform, current);
+                var length = DosLocalVarCodec.ReadLength(ref platform, current);
+#endif
+                if (length > int.MaxValue || (length != 0 &&
+                    (value.IsNull || value.Raw > uint.MaxValue - length || !platform.IsMapped(value, length)))) break;
+                var padding = nameLength < ValueColumn ? ValueColumn - nameLength : 1;
                 if (platform.Write(output, name, nameLength) != (int)nameLength ||
                     platform.Write(output, scratch, padding) != (int)padding ||
-                    (variable.Length != 0 && platform.Write(output, variable.Value, variable.Length) != (int)variable.Length) ||
-                    platform.Write(output, APTR.FromPointer(scratch.Raw + 18), 1) != 1)
+                    (length != 0 && platform.Write(output, value, length) != (int)length) ||
+                    platform.Write(output, newline, 1) != 1)
                 { ioFailed = true; break; }
             }
-            previous = current.Raw;
-            current = variable.Node.Successor;
+            previous = current;
+            current = next;
         }
-        if (current.Raw != sentinel || tailPrevious != previous) valid = false;
         platform.FreeRunnerMemory(scratch, ScratchSize);
         if (ioFailed) return false;
-        if (!valid) return Fail(ref platform, DOS.Error.ObjectWrongType);
+        if (current != sentinel || tailPrevious != previous) return Fail(ref platform, DOS.Error.ObjectWrongType);
         platform.SetVariableListError(DOS.Error.None);
         return true;
     }
