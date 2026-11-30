@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Amiga;
 using CopperSharp.Compiler;
 using CopperSharp.Sdk.Amiga;
@@ -12,15 +13,43 @@ internal static class PublicShellBackgroundCore
     private const uint HeaderBytes = 52;
     private const uint NoticeBytes = 24;
     private const uint DirectoryBytes = 256;
-    private const uint TagBytes = 96;
     private const uint StackBytes = 65536;
+
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private struct StartupMessage
+    {
+        public Message Message;
+        public uint Length;
+        public BPTR Error;
+        public uint Bytes;
+        public ShellStreamLeases Leases;
+        public APTR Owner;
+        public uint DirectoryOffset;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private struct ProcessTags
+    {
+        public TagItem Entry;
+        public TagItem Cli;
+        public TagItem Input;
+        public TagItem CloseInput;
+        public TagItem Output;
+        public TagItem CloseOutput;
+        public TagItem Stack;
+        public TagItem Name;
+        public TagItem FreeSegmentList;
+        public TagItem ExitData;
+        public TagItem Priority;
+        public TagItem End;
+    }
 
     public static bool Start(APTR cli, BPTR input, BPTR output, BPTR error, uint ownedStreams,
         APTR command, uint length, APTR continuation, BPTR currentDirectory) =>
         Start(cli, input, output, error, ownedStreams, command, length, continuation,
             currentDirectory, 0, 0, 0, 0);
 
-    public static bool Start(APTR cli, BPTR input, BPTR output, BPTR error, uint ownedStreams,
+    public static unsafe bool Start(APTR cli, BPTR input, BPTR output, BPTR error, uint ownedStreams,
         APTR command, uint length, APTR continuation, BPTR currentDirectory,
         uint stack, uint stackPresent, int priority, uint priorityPresent)
     {
@@ -50,11 +79,8 @@ internal static class PublicShellBackgroundCore
         var directoryOffset = HeaderBytes + length + 1 + NoticeBytes;
         var bytes = directoryOffset + (hasDirectory ? DirectoryBytes : 0);
         var message = Allocate(bytes);
-        var tags = Allocate(TagBytes);
-        if (message.IsNull || tags.IsNull)
+        if (message.IsNull)
         {
-            Free(message, bytes);
-            Free(tags, TagBytes);
             PublicShellFileServices.SetError(dos, DOS.Error.NoFreeStore);
             global::Amiga.Exec.CloseLibrary(dos);
             return false;
@@ -65,20 +91,22 @@ internal static class PublicShellBackgroundCore
         // handler through the public DOS "*" name, giving the worker its own
         // file handle and buffer while preserving the underlying console.
         var privateInput = BPTR.Null;
+        var privateOutput = BPTR.Null;
+        DOS.Error failure;
         var launchInput = input;
         // V40 RUN writes its notice to the launcher's redirected output.
         // An explicit NIL: is passed on; otherwise the child gets a separate
         // console or NIL: handle instead of the caller's standard output.
-        var standardOutput = DosCommandLineInterfaceCodec.Read(ref memory, cli).StandardOutput;
-        var console = DosProcessCodec.ReadConsoleTask(ref memory, task);
+        var standardOutput = ((CommandLineInterface*)cli.Raw)->StandardOutput;
+        var console = ((Process*)task.Raw)->ConsoleTask;
         var ownsOutput = (ownedStreams & 2) != 0;
         var nilOutput = ownsOutput && output.IsNotNull &&
             DosFileHandleCodec.IsMapped(ref memory, output.Address) &&
-            memory.ReadUInt32(output.Address, DosLayout.FileHandle.Type) == 0;
+            ((FileHandle*)output.Address.Raw)->Type.IsNull;
         if ((ownedStreams & 1) == 0 && input.IsNotNull &&
             DosFileHandleCodec.IsMapped(ref memory, input.Address))
         {
-            var handler = APTR.FromPointer(memory.ReadUInt32(input.Address, DosLayout.FileHandle.Type));
+            var handler = ((FileHandle*)input.Address.Raw)->Type;
             if (handler.IsNull)
             {
                 // NIL: has no handler port. Reopen it so a background worker
@@ -86,12 +114,8 @@ internal static class PublicShellBackgroundCore
                 privateInput = PublicShellFileServices.OpenInput(dos, Text("NIL:"), 4);
                 if (privateInput.IsNull)
                 {
-                    var openFailure = PublicShellFileServices.GetError(dos);
-                    Free(message, bytes);
-                    Free(tags, TagBytes);
-                    PublicShellFileServices.SetError(dos, (DOS.Error)openFailure);
-                    global::Amiga.Exec.CloseLibrary(dos);
-                    return false;
+                    failure = (DOS.Error)PublicShellFileServices.GetError(dos);
+                    goto freeMessage;
                 }
                 launchInput = privateInput;
             }
@@ -109,16 +133,12 @@ internal static class PublicShellBackgroundCore
                 if (changeConsole) _ = BackgroundDosVectors.SetConsoleTask(dos, console);
                 if (privateInput.IsNull)
                 {
-                    Free(message, bytes);
-                    Free(tags, TagBytes);
-                    PublicShellFileServices.SetError(dos, (DOS.Error)openFailure);
-                    global::Amiga.Exec.CloseLibrary(dos);
-                    return false;
+                    failure = (DOS.Error)openFailure;
+                    goto freeMessage;
                 }
                 launchInput = privateInput;
             }
         }
-        var privateOutput = BPTR.Null;
         var destination = ShellRunOutputPolicy.Destination(console.IsNotNull, nilOutput);
         if (destination != ShellRunOutputDestination.ExplicitNil)
         {
@@ -128,13 +148,8 @@ internal static class PublicShellBackgroundCore
                 : PublicShellFileServices.OpenOutput(dos, Text("NIL:"), 4, 0);
             if (privateOutput.IsNull)
             {
-                var openFailure = PublicShellFileServices.GetError(dos);
-                if (privateInput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateInput);
-                Free(message, bytes);
-                Free(tags, TagBytes);
-                PublicShellFileServices.SetError(dos, (DOS.Error)openFailure);
-                global::Amiga.Exec.CloseLibrary(dos);
-                return false;
+                failure = (DOS.Error)PublicShellFileServices.GetError(dos);
+                goto closePrivateStreams;
             }
             standardOutput = privateOutput;
         }
@@ -146,34 +161,20 @@ internal static class PublicShellBackgroundCore
         if (!PublicShellStreamLeaseCore.TryPrepare(dos, cli, launchInput, launchOutput, error,
                 launchOwnedStreams, out var leases, out var created, out var retained, out var leaseFailure))
         {
-            if (privateInput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateInput);
-            if (privateOutput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateOutput);
-            Free(message, bytes);
-            Free(tags, TagBytes);
-            PublicShellFileServices.SetError(dos, leaseFailure);
-            global::Amiga.Exec.CloseLibrary(dos);
-            return false;
+            failure = leaseFailure;
+            goto closePrivateStreams;
         }
-        APTR.WriteUInt16(message, ExecLayout.Message.Length, (ushort)HeaderBytes);
-        APTR.WriteUInt32(message, 20, length);
-        APTR.WriteUInt32(message, 24, error.Raw);
-        APTR.WriteUInt32(message, 28, bytes);
-        APTR.WriteUInt32(message, 32, leases.Input.Raw);
-        APTR.WriteUInt32(message, 36, leases.Output.Raw);
-        APTR.WriteUInt32(message, 40, leases.Error.Raw);
-        for (var i = 0u; i < length; i++)
-            APTR.WriteUInt8(message, (int)(HeaderBytes + i), APTR.ReadUInt8(command, (int)i));
+        var startup = (StartupMessage*)message.Raw;
+        startup->Message.Length = (ushort)HeaderBytes;
+        startup->Length = length;
+        startup->Error = error;
+        startup->Bytes = bytes;
+        startup->Leases = leases;
+        if (length != 0) global::Amiga.Exec.CopyMem(command, APTR.FromPointer(message.Raw + HeaderBytes), length);
         if (!PublicShellImageLease.Prepare(ref memory, dos, task, entry, out var image))
         {
-            var leaseError = PublicShellFileServices.GetError(dos);
-            PublicShellStreamLeaseCore.Abort(dos, in leases, created, retained);
-            if (privateInput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateInput);
-            if (privateOutput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateOutput);
-            Free(message, bytes);
-            Free(tags, TagBytes);
-            PublicShellFileServices.SetError(dos, (DOS.Error)leaseError);
-            global::Amiga.Exec.CloseLibrary(dos);
-            return false;
+            failure = (DOS.Error)PublicShellFileServices.GetError(dos);
+            goto releaseLeases;
         }
         var owner = APTR.Null;
         var reservation = APTR.Null;
@@ -182,15 +183,8 @@ internal static class PublicShellBackgroundCore
         if (continuation.IsNotNull &&
             !PublicShellContinuationCore.Prepare(ref shell, cli, continuation, out owner, out reservation, out ownerFailure))
         {
-            PublicShellImageLease.Abort(dos, image);
-            PublicShellStreamLeaseCore.Abort(dos, in leases, created, retained);
-            if (privateInput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateInput);
-            if (privateOutput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateOutput);
-            Free(message, bytes);
-            Free(tags, TagBytes);
-            PublicShellFileServices.SetError(dos, ownerFailure);
-            global::Amiga.Exec.CloseLibrary(dos);
-            return false;
+            failure = ownerFailure;
+            goto releaseImage;
         }
         var childDirectory = BPTR.Null;
         if (hasDirectory)
@@ -199,71 +193,40 @@ internal static class PublicShellBackgroundCore
             if (childDirectory.IsNull || PublicShellPathVectors.NameFromLock(dos, childDirectory,
                     APTR.FromPointer(message.Raw + directoryOffset), (int)DirectoryBytes) == 0)
             {
-                var directoryError = PublicShellFileServices.GetError(dos);
+                failure = (DOS.Error)PublicShellFileServices.GetError(dos);
                 if (childDirectory.IsNotNull) PublicShellPathVectors.UnLock(dos, childDirectory);
-                _ = PublicShellContinuationCore.AbortLaunch(ref shell, cli, owner, reservation);
-                PublicShellImageLease.Abort(dos, image);
-                PublicShellStreamLeaseCore.Abort(dos, in leases, created, retained);
-                if (privateInput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateInput);
-                if (privateOutput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateOutput);
-                Free(message, bytes);
-                Free(tags, TagBytes);
-                PublicShellFileServices.SetError(dos, (DOS.Error)directoryError);
-                global::Amiga.Exec.CloseLibrary(dos);
-                return false;
+                goto releaseContinuation;
             }
         }
-        APTR.WriteUInt32(message, 44, owner.Raw);
-        APTR.WriteUInt32(message, 48, hasDirectory ? directoryOffset : 0);
-        if (image.IsNull) Tag(tags, 0, (uint)DosNewProcessTag.Entry, entry.Raw);
-        else Tag(tags, 0, (uint)DosNewProcessTag.SegmentList, image.Raw);
-        Tag(tags, 1, (uint)DosNewProcessTag.Cli, 1);
-        Tag(tags, 2, launchInput.IsNotNull ? (uint)DosNewProcessTag.Input : 1, launchInput.Raw);
-        Tag(tags, 3, launchInput.IsNotNull ? (uint)DosNewProcessTag.CloseInput : 1, 0);
-        Tag(tags, 4, launchOutput.IsNotNull ? (uint)DosNewProcessTag.Output : 1, launchOutput.Raw);
-        Tag(tags, 5, launchOutput.IsNotNull ? (uint)DosNewProcessTag.CloseOutput : 1, 0);
-        Tag(tags, 6, (uint)DosNewProcessTag.StackSize,
+        startup->Owner = owner;
+        startup->DirectoryOffset = hasDirectory ? directoryOffset : 0;
+        ProcessTags tags = default;
+        tags.Entry = image.IsNull ? TagItem.Create((uint)DosNewProcessTag.Entry, entry.Raw) :
+            TagItem.Create((uint)DosNewProcessTag.SegmentList, image.Raw);
+        tags.Cli = TagItem.Create((uint)DosNewProcessTag.Cli, 1);
+        tags.Input = TagItem.Create(launchInput.IsNotNull ? (uint)DosNewProcessTag.Input : (uint)UtilityTag.Ignore, launchInput.Raw);
+        tags.CloseInput.Tag = launchInput.IsNotNull ? (uint)DosNewProcessTag.CloseInput : (uint)UtilityTag.Ignore;
+        tags.Output = TagItem.Create(launchOutput.IsNotNull ? (uint)DosNewProcessTag.Output : (uint)UtilityTag.Ignore, launchOutput.Raw);
+        tags.CloseOutput.Tag = launchOutput.IsNotNull ? (uint)DosNewProcessTag.CloseOutput : (uint)UtilityTag.Ignore;
+        tags.Stack = TagItem.Create((uint)DosNewProcessTag.StackSize,
             stackPresent != 0 && stack > StackBytes ? stack : StackBytes);
-        Tag(tags, 7, (uint)DosNewProcessTag.Name, owner.IsNull
+        tags.Name = TagItem.Create((uint)DosNewProcessTag.Name, owner.IsNull
             ? Text("CopperOS background Shell").Raw : PublicShellContinuationCore.TaskName(owner).Raw);
-        Tag(tags, 8, image.IsNull ? 1u : (uint)DosNewProcessTag.FreeSegmentList, 1);
-        Tag(tags, 9, image.IsNull ? 1u : (uint)DosNewProcessTag.ExitData, PublicShellWorkerStartup.Background);
-        Tag(tags, 10, priorityPresent != 0 ? (uint)DosNewProcessTag.Priority : 1u, unchecked((uint)priority));
-        // Have DOS duplicate the caller's temporarily selected directory.
-        // Unlike an explicit NP_CurrentDir, our temporary lock remains ours
-        // through every CreateNewProc failure point and can always be freed.
-        var previousDirectory = childDirectory.IsNull ? BPTR.Null :
-            PublicShellPathVectors.CurrentDir(dos, childDirectory);
-        var child = BackgroundDosVectors.CreateNewProc(dos, tags);
-        var failure = PublicShellFileServices.GetError(dos);
-        if (childDirectory.IsNotNull)
-        {
-            _ = PublicShellPathVectors.CurrentDir(dos, previousDirectory);
-            PublicShellPathVectors.UnLock(dos, childDirectory);
-        }
-        Free(tags, TagBytes);
-        if (child.IsNull)
-        {
-            if (owner.IsNotNull) _ = PublicShellContinuationCore.AbortLaunch(ref shell, cli, owner, reservation);
-            PublicShellImageLease.Abort(dos, image);
-            PublicShellStreamLeaseCore.Abort(dos, in leases, created, retained);
-            if (privateInput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateInput);
-            if (privateOutput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateOutput);
-            Free(message, bytes);
-            PublicShellFileServices.SetError(dos, (DOS.Error)failure);
-            global::Amiga.Exec.CloseLibrary(dos);
-            return false;
-        }
+        tags.FreeSegmentList = TagItem.Create(image.IsNull ? (uint)UtilityTag.Ignore : (uint)DosNewProcessTag.FreeSegmentList, 1);
+        tags.ExitData = TagItem.Create(image.IsNull ? (uint)UtilityTag.Ignore : (uint)DosNewProcessTag.ExitData, PublicShellWorkerStartup.Background);
+        tags.Priority = TagItem.Create(priorityPresent != 0 ? (uint)DosNewProcessTag.Priority : (uint)UtilityTag.Ignore, unchecked((uint)priority));
+        var child = CreateChild(dos, TagItem.AddressOf(ref tags.Entry), childDirectory, out failure);
+        if (child.IsNull) goto releaseContinuation;
         if (owner.IsNotNull) PublicShellTaskIdentity.Attach(child, reservation);
         var childCli = DosProcessCodec.ReadCommandLineInterface(ref memory, child).Address;
         if (childCli.IsNotNull)
         {
             if (stackPresent != 0)
                 _ = ShellCliState.TryWriteDefaultStack(ref memory, childCli, unchecked((int)stack));
-            DosCommandLineInterfaceCodec.WriteInteractive(ref memory, childCli, 0);
-            DosCommandLineInterfaceCodec.WriteBackground(ref memory, childCli, -1);
+            ((CommandLineInterface*)childCli.Raw)->Interactive = 0;
+            ((CommandLineInterface*)childCli.Raw)->Background = -1;
         }
-        var number = DosProcessCodec.ReadTaskNumber(ref memory, child);
+        var number = ((Process*)child.Raw)->TaskNumber;
         if (output.IsNotNull && number > 0)
             WriteNotice(dos, output, APTR.FromPointer(message.Raw + HeaderBytes + length + 1),
                 unchecked((uint)number));
@@ -274,12 +237,42 @@ internal static class PublicShellBackgroundCore
         PublicShellFileServices.SetError(dos, DOS.Error.None);
         global::Amiga.Exec.CloseLibrary(dos);
         return true;
+
+    releaseContinuation:
+        if (owner.IsNotNull) _ = PublicShellContinuationCore.AbortLaunch(ref shell, cli, owner, reservation);
+    releaseImage:
+        PublicShellImageLease.Abort(dos, image);
+    releaseLeases:
+        PublicShellStreamLeaseCore.Abort(dos, in leases, created, retained);
+    closePrivateStreams:
+        if (privateInput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateInput);
+        if (privateOutput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateOutput);
+    freeMessage:
+        Free(message, bytes);
+        PublicShellFileServices.SetError(dos, failure);
+        global::Amiga.Exec.CloseLibrary(dos);
+        return false;
+    }
+
+    internal static APTR CreateChild(APTR dos, APTR tags, BPTR directory, out DOS.Error failure)
+    {
+        // DOS duplicates the selected directory. The temporary lock stays ours
+        // through every CreateNewProc failure point.
+        var previous = directory.IsNull ? BPTR.Null : PublicShellPathVectors.CurrentDir(dos, directory);
+        var child = BackgroundDosVectors.CreateNewProc(dos, tags);
+        failure = (DOS.Error)PublicShellFileServices.GetError(dos);
+        if (directory.IsNotNull)
+        {
+            _ = PublicShellPathVectors.CurrentDir(dos, previous);
+            PublicShellPathVectors.UnLock(dos, directory);
+        }
+        return child;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     [M68kExport("copperos.shell.background")]
     [return: M68kRegister(M68kRegister.D0)]
-    public static uint Worker()
+    public static unsafe uint Worker()
     {
         var memory = new CopperSharpNativeDosPlatform();
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
@@ -288,19 +281,15 @@ internal static class PublicShellBackgroundCore
         _ = global::Amiga.Exec.WaitPort(port);
         var message = global::Amiga.Exec.GetMsg(port);
         if (message.IsNull) return 20;
-        var length = APTR.ReadUInt32(message, 20);
-        var error = BPTR.FromRaw(APTR.ReadUInt32(message, 24));
-        var bytes = APTR.ReadUInt32(message, 28);
-        var owner = APTR.FromPointer(APTR.ReadUInt32(message, 44));
-        var directoryOffset = APTR.ReadUInt32(message, 48);
-        var leases = new ShellStreamLeases
-        {
-            Input = APTR.FromPointer(APTR.ReadUInt32(message, 32)),
-            Output = APTR.FromPointer(APTR.ReadUInt32(message, 36)),
-            Error = APTR.FromPointer(APTR.ReadUInt32(message, 40)),
-        };
+        var startup = (StartupMessage*)message.Raw;
+        var length = startup->Length;
+        var error = startup->Error;
+        var bytes = startup->Bytes;
+        var owner = startup->Owner;
+        var directoryOffset = startup->DirectoryOffset;
+        var leases = startup->Leases;
         var cli = DosProcessCodec.ReadCommandLineInterface(ref memory, task).Address;
-        DosProcessCodec.WriteCurrentError(ref memory, task, error);
+        ((Process*)task.Raw)->CurrentError = error;
         var shell = new DosShellNativePlatform(APTR.Null);
         var result = (int)ShellCommandResult.Error;
         var continuationError = 0;
@@ -437,8 +426,6 @@ internal static class PublicShellBackgroundCore
     private static void Free(APTR address, uint bytes)
     { if (address.IsNotNull) global::Amiga.Exec.FreeMem(address.Raw, bytes); }
     private static APTR Text(CString text) => APTR.FromPointer(CString.ToUInt32(text));
-    private static void Tag(APTR tags, int index, uint tag, uint value)
-    { APTR.WriteUInt32(tags, index * 8, tag); APTR.WriteUInt32(tags, index * 8 + 4, value); }
 }
 
 [AmigaLibrary("dos.library::shell-background", AmigaLibraryBasePolicy.CallerProvided)]
