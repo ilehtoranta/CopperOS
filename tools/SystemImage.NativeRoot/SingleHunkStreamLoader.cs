@@ -2,7 +2,7 @@ using Amiga;
 
 namespace CopperOS.SystemImage;
 
-// Bounded original bootstrap loader: one standard CODE hunk, self RELOC32,
+// Bounded original bootstrap loader: one standard CODE hunk, self absolute relocations,
 // optional SYMBOL table, END. Resolve through native dos.library and stream
 // into a 4 KiB scratch block; never require the entire file in contiguous RAM.
 // This is not a replacement for general dos.library LoadSeg.
@@ -54,21 +54,23 @@ internal struct SingleHunkStreamLoader
                 for (var at = 0u; at < bytes && !reader.failed; at += 4)
                     APTR.WriteUInt32(allocation, (int)(at + 8), reader.Word());
                 var type = reader.Word();
-                while (!reader.failed && type == 0x3EC)
+                while (!reader.failed && (type is 0x3EC or 0x3FC or 0x3F7))
                 {
-                    var n = reader.Word();
+                    var compact = type != 0x3EC;
+                    var n = reader.RelocationField(compact);
                     while (!reader.failed && n != 0)
                     {
-                        if (reader.Word() != 0 || n > bytes / 4) { reader.failed = true; break; }
+                        if (reader.RelocationField(compact) != 0 || n > bytes / 4) { reader.failed = true; break; }
                         for (var i = 0u; i < n && !reader.failed; i++)
                         {
-                            var offset = reader.Word();
-                            if ((offset & 1) != 0 || offset > bytes - 4) { reader.failed = true; break; }
+                            var offset = reader.RelocationField(compact);
+                            if (reader.failed || (offset & 1) != 0 || offset > bytes - 4) { reader.failed = true; break; }
                             var at = APTR.FromPointer(allocation.Raw + 8 + offset);
                             APTR.WriteUInt32(at, 0, APTR.ReadUInt32(at, 0) + allocation.Raw + 8);
                         }
-                        n = reader.Word();
+                        n = reader.RelocationField(compact);
                     }
+                    if (compact && (reader.cursor & 3) != 0) reader.RelocationField(true);
                     type = reader.Word();
                 }
                 if (!reader.failed && type == 0x3F0)
@@ -101,16 +103,28 @@ internal struct SingleHunkStreamLoader
 
     private uint Word()
     {
-        if (failed) return 0;
-        if (cursor == count)
-        {
-            var read = Read(4096);
-            if (read <= 0 || (read & 3) != 0) { failed = true; return 0; }
-            cursor = 0; count = (uint)read;
-        }
+        if (failed || (cursor == count && !Refill())) return 0;
         var value = APTR.ReadUInt32(buffer, (int)cursor);
         cursor += 4;
         return value;
+    }
+
+    private uint RelocationField(bool compact)
+    {
+        if (!compact) return Word();
+        if (failed || (cursor == count && !Refill())) return 0;
+        var value = APTR.ReadUInt16(buffer, (int)cursor);
+        cursor += 2;
+        return value;
+    }
+
+    private bool Refill()
+    {
+        var read = Read(4096);
+        if (read <= 0 || (read & 3) != 0) { failed = true; return false; }
+        cursor = 0;
+        count = (uint)read;
+        return true;
     }
     private bool AtEnd() => cursor == count && Read(4) == 0;
 

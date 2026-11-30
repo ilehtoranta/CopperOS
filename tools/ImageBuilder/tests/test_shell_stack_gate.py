@@ -56,6 +56,25 @@ class ShellStackGateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     stack_gate.wrap(data)
 
+    def test_promotes_relocations_that_outgrow_a_short_offset(self):
+        size = 0x10008
+        short = [0, 4, 8, 12, 16, 20, 24, 28, 0xfffe]
+        regular = 0x10002
+        relocs = (struct.pack('>IHH', 0x3fc, len(short), 0) +
+                  struct.pack(f'>{len(short) + 1}H', *short, 0) +
+                  struct.pack('>5I', 0x3ec, 1, 0, regular, 0))
+        hunk = (struct.pack('>8I', 0x3f3, 0, 1, 0, 0, size // 4, 0x3e9, size // 4) +
+                bytes(size) + relocs + struct.pack('>I', 0x3f2))
+        result = stack_gate.wrap(hunk)
+        new_size = word(result, 28) * 4
+        gate_size = new_size - size
+        offsets, compact = stack_gate.read_relocations(result, 32 + new_size)
+        self.assertTrue(compact)
+        self.assertEqual([offset + gate_size for offset in [*short, regular]], offsets[2:])
+        self.assertEqual(0x3ec, word(result, len(result) - 28))
+        self.assertEqual(gate_size + short[-1], word(result, len(result) - 16))
+        self.assertEqual(gate_size + regular, word(result, len(result) - 12))
+
 
 if __name__ == '__main__':
     unittest.main()

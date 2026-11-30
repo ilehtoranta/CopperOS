@@ -19,6 +19,51 @@ def put32(data, offset, value):
     struct.pack_into('>I', data, offset, value)
 
 
+def read_relocations(hunk, pos):
+    offsets = []
+    prefer_short = False
+    while (tag := u32(hunk, pos)) in (0x3ec, 0x3fc, 0x3f7):
+        pos += 4
+        short = tag != 0x3ec
+        prefer_short |= short
+        width = 2 if short else 4
+        field = struct.Struct('>H' if short else '>I')
+        while True:
+            if pos + width > len(hunk):
+                raise ValueError('Truncated relocation count')
+            count, = field.unpack_from(hunk, pos)
+            pos += width
+            if count == 0:
+                break
+            if pos + (count + 1) * width > len(hunk) or field.unpack_from(hunk, pos)[0] != 0:
+                raise ValueError('Invalid relocation group')
+            pos += width
+            offsets.extend(field.unpack_from(hunk, pos + width * i)[0] for i in range(count))
+            pos += count * width
+        pos = (pos + 3) & ~3
+    if u32(hunk, pos) != 0x3f2 or pos + 4 != len(hunk):
+        raise ValueError('Expected HUNK_END')
+    return offsets, prefer_short
+
+
+def write_relocations(offsets, prefer_short):
+    def long_record(entries):
+        return struct.pack('>III', 0x3ec, len(entries), 0) + struct.pack(f'>{len(entries) + 1}I', *entries, 0)
+
+    regular = long_record(offsets)
+    if not prefer_short:
+        return regular
+    short = [offset for offset in offsets if offset <= 0xffff]
+    if not short or len(short) > 0xffff:
+        return regular
+    long = [offset for offset in offsets if offset > 0xffff]
+    compact = struct.pack('>IHH', 0x3fc, len(short), 0) + struct.pack(f'>{len(short) + 1}H', *short, 0)
+    compact += bytes((-len(compact)) % 4)
+    if long:
+        compact += long_record(long)
+    return compact if len(compact) < len(regular) else regular
+
+
 def wrap(hunk):
     if [u32(hunk, i) for i in (0, 4, 8, 12, 16, 24)] != [0x3f3, 0, 1, 0, 0, 0x3e9]:
         raise ValueError('Expected one HUNK_CODE segment')
@@ -26,19 +71,7 @@ def wrap(hunk):
     if u32(hunk, 20) * 4 != size or size > len(hunk) - 32:
         raise ValueError('Invalid HUNK_CODE size')
     original = bytearray(hunk[32:32 + size])
-    pos = 32 + size
-    if u32(hunk, pos) != 0x3ec:
-        raise ValueError('Expected HUNK_RELOC32')
-    pos += 4
-    offsets = []
-    while (count := u32(hunk, pos)):
-        if u32(hunk, pos + 4) != 0 or count > (len(hunk) - pos - 8) // 4:
-            raise ValueError('Invalid relocation group')
-        pos += 8
-        offsets.extend(u32(hunk, pos + 4 * i) for i in range(count))
-        pos += 4 * count
-    if u32(hunk, pos + 4) != 0x3f2 or pos + 8 != len(hunk):
-        raise ValueError('Expected HUNK_END')
+    offsets, prefer_short = read_relocations(hunk, 32 + size)
     ordered = sorted(offsets)
     if any(off & 1 or off + 4 > size or u32(original, off) >= size or
            (i and off < ordered[i - 1] + 4) for i, off in enumerate(ordered)):
@@ -110,9 +143,7 @@ def wrap(hunk):
     code = gate + original
     relocs = targets + [off + len(gate) for off in offsets]
     header = struct.pack('>8I', 0x3f3, 0, 1, 0, 0, len(code) // 4, 0x3e9, len(code) // 4)
-    return (header + code + struct.pack('>3I', 0x3ec, len(relocs), 0) +
-            b''.join(struct.pack('>I', off) for off in relocs) +
-            struct.pack('>2I', 0, 0x3f2))
+    return header + code + write_relocations(relocs, prefer_short) + struct.pack('>I', 0x3f2)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)

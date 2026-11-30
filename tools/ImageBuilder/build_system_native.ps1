@@ -29,6 +29,7 @@ Copy-Item -LiteralPath $libraryPath -Destination (Join-Path $output 'mathtrans.l
 Copy-Item -LiteralPath $libraryReceiptPath -Destination (Join-Path $output 'mathtrans.library.json')
 }
 $build = Join-Path $output 'build'
+$compilerBuild = Join-Path $build 'compiler-output'
 $rootProject = Join-Path $repo 'tools/SystemImage.NativeRoot/CopperOS.SystemImage.NativeRoot.csproj'
 $sourceFiles = @($rootProject, $PSCommandPath, (Join-Path $repo 'CopperOS.Portable.props'),
     (Join-Path $PSScriptRoot 'wrap_shell_stack.py'),
@@ -61,7 +62,8 @@ function SourceEvidence {
     })
 }
 $sourcesBefore = SourceEvidence
-& dotnet build (Join-Path $toolchain 'Compiler.Cli/CopperSharp.Compiler.Cli.csproj') -c Release -m:1 --artifacts-path $build -p:SkipCopperScreenHeadlessProjectReference=true
+& dotnet build (Join-Path $toolchain 'Compiler.Cli/CopperSharp.Compiler.Cli.csproj') -c Release -m:1 `
+    --framework net10.0 --output $compilerBuild --artifacts-path $build -p:SkipCopperScreenHeadlessProjectReference=true
 if ($LASTEXITCODE) { throw 'Compiler input build failed.' }
 & dotnet build $rootProject -c Release -m:1 --artifacts-path $build "-p:CopperSharp68kRoot=$toolchain"
 if ($LASTEXITCODE) { throw 'System proof input build failed.' }
@@ -71,7 +73,7 @@ if (($sourcesBefore | ConvertTo-Json -Depth 5 -Compress) -cne ($sourcesAfter | C
 }
 $frozen = Join-Path $output 'inputs'
 $null = New-Item -ItemType Directory -Path $frozen
-Copy-Item -Path (Join-Path $build 'bin/CopperSharp.Compiler.Cli/release/*') -Destination $frozen -Recurse
+Copy-Item -Path (Join-Path $compilerBuild '*') -Destination $frozen -Recurse
 foreach ($file in Get-ChildItem (Join-Path $build 'bin/CopperOS.SystemImage.NativeRoot/release') -Filter '*.dll') {
     $destination = Join-Path $frozen $file.Name
     if ((Test-Path -LiteralPath $destination) -and (Get-FileHash $destination).Hash -ne (Get-FileHash $file.FullName).Hash) {
@@ -150,6 +152,7 @@ foreach ($item in @(
         $arguments += @('--managed-assembly', (Join-Path $frozen ($name + '.dll')))
     }
     if ($item.Shell) {
+        $arguments += @('--hunk-compact-relocations', 'on')
         foreach ($symbol in @('copperos.system.shell-entry','copperos.shell.entry','copperos.shell.child','copperos.shell.execute-begin','copperos.shell.execute-poll',
             'copperos.shell.execute-park','copperos.shell.background','copperos.shell.new-process')) {
             $arguments += @('--include-export', $symbol)
