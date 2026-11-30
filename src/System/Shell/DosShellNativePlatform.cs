@@ -115,9 +115,9 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = CreateDos();
 		var stored = ShellScriptRunnerCodec.GetNative(ref dos, runner);
 		if (stored == null ||
-			!ShellRunnerCleanup.CanRelease(ref this, runner, true) ||
+			!ShellRunnerCleanup.CanReleasePacked(ref this, runner) ||
 			!ShellRunnerBinding.TryRemove(ref this, stored->Cli, stored->Frame, runner) ||
-			!ShellRunnerCleanup.Release(ref this, runner, true)) return false;
+			!ShellRunnerCleanup.ReleasePacked(ref this, runner)) return false;
 		ShellRunnerArena.Free(ref this, runner, true);
 		return true;
 	}
@@ -125,13 +125,13 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	{
 		var dos = CreateDos();
 		if (ShellScriptRunnerCodec.GetNative(ref dos, runner) == null ||
-			!ShellRunnerCleanup.Release(ref this, runner, true)) return false;
+			!ShellRunnerCleanup.ReleasePacked(ref this, runner)) return false;
 		ShellRunnerArena.Free(ref this, runner, true);
 		return true;
 	}
 	private bool ReleaseBoundRunner(APTR runner, APTR cli, APTR frame)
 	{
-		return ShellRunnerCleanup.CanRelease(ref this, runner, true) &&
+		return ShellRunnerCleanup.CanReleasePacked(ref this, runner) &&
 			ShellFrameResources.CanRelease(ref this, frame) &&
 			ReleaseFrameContinuations(frame) &&
 			ShellFrameResources.Release(ref this, frame) &&

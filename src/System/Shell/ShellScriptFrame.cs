@@ -659,6 +659,26 @@ public static class ShellScriptFrameCodec
         return true;
     }
 
+    internal static unsafe APTR ReadMappedKeyBuffer<TMemory>(ref TMemory memory, APTR frame)
+        where TMemory : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        return GetRecord(frame)->State.ScriptKeyTemplate;
+#else
+        return APTR.FromPointer(memory.ReadUInt32(frame, ScriptKeyTemplateOffset));
+#endif
+    }
+
+    internal static unsafe void WriteMappedKeyBuffer<TMemory>(ref TMemory memory, APTR frame, APTR buffer)
+        where TMemory : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.ScriptKeyTemplate = buffer;
+#else
+        memory.WriteUInt32(frame, ScriptKeyTemplateOffset, buffer.Raw);
+#endif
+    }
+
     /// <summary>Publishes the runner-owned template for one Execute .KEY line.</summary>
     public static unsafe bool TrySetScriptKeyTemplate<TPlatform>(
         ref TPlatform platform,

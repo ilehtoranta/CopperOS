@@ -5,6 +5,12 @@ namespace CopperOS.Shell;
 
 public static partial class ShellScriptRunnerCodec
 {
+	// The caller decides which fields to validate for the current operation.
+	internal static unsafe ShellScriptRunnerRecord* GetMappedStorage<TMemory>(
+		ref TMemory memory, APTR record) where TMemory : struct, IAmigaGuestMemory =>
+		record.IsNotNull && record.Raw <= uint.MaxValue - Size && memory.IsMapped(record, Size)
+			? (ShellScriptRunnerRecord*)record.Raw : null;
+
 	// The native runner owns this record for the current process. Callers
 	// that need values across a command or a DOS call take a snapshot.
 	internal static unsafe ShellScriptRunnerRecord* GetNative(

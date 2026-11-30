@@ -236,6 +236,14 @@ public sealed class ShellGuestMemoryParserTests
         var runner = new APTR(256);
         var frame = new APTR(512);
         var prompt = APTR.Null;
+        var key = APTR.Null;
+        memory.State.FailAllocation = true;
+        Assert.False(ShellRunnerBuffers.EnsureKey(ref memory, runner, frame, ref key));
+        Assert.True(key.IsNull);
+        Assert.Equal(0u, memory.ReadUInt32(runner, 100));
+        Assert.Equal(0u, memory.ReadUInt32(frame, 104));
+        memory.State.FailAllocation = false;
+
         uint captureLength = 12;
         Assert.True(ShellRunnerBuffers.EnsurePrompt(ref memory, runner, ref prompt));
         var ownedPrompt = prompt;
@@ -256,7 +264,6 @@ public sealed class ShellGuestMemoryParserTests
         Assert.Equal(0u, captureLength);
         Assert.Contains((ownedPrompt.Raw, ShellRunnerBuffers.PromptBytes), memory.State.ReleasedMemory);
 
-        var key = APTR.Null;
         Assert.True(ShellRunnerBuffers.EnsureKey(ref memory, runner, frame, ref key));
         var ownedKey = key;
         Assert.Equal(key.Raw, memory.ReadUInt32(frame, 104));
