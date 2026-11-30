@@ -18,7 +18,7 @@ internal struct FaultReadArgsCodeCursor
 
 internal static class FaultReadArgsCodeCursorCodec
 {
-	internal static bool TryReadCurrent<TPlatform>(ref TPlatform platform,
+	internal static unsafe bool TryReadCurrent<TPlatform>(ref TPlatform platform,
 		ref FaultReadArgsCodeCursor cursor, out APTR numberAddress,
 		out bool hasValue)
 		where TPlatform : struct, IShellPlatform
@@ -31,8 +31,12 @@ internal static class FaultReadArgsCodeCursorCodec
 		var byteLength = offset + sizeof(uint);
 		if (cursor.Base.Raw > uint.MaxValue - byteLength ||
 			!platform.IsMapped(cursor.Base, byteLength)) return false;
+#if COPPEROS_NATIVE_SHELL
+		numberAddress = *(APTR*)(cursor.Base.Raw + offset);
+#else
 		numberAddress = APTR.FromPointer(platform.ReadUInt32(cursor.Base,
 			unchecked((int)offset)));
+#endif
 		hasValue = numberAddress.IsNotNull;
 		return true;
 	}
@@ -68,15 +72,18 @@ internal static class FaultErrorCodeBufferCodec
 		return true;
 	}
 
-	internal static bool TryAppend<TPlatform>(ref TPlatform platform,
+	internal static unsafe bool TryAppend<TPlatform>(ref TPlatform platform,
 		ref FaultErrorCodeBuffer buffer, uint value)
 		where TPlatform : struct, IShellPlatform
 	{
 		if (buffer.Base.IsNull || buffer.Count >=
 			buffer.CapacityBytes / sizeof(uint) ||
 			buffer.Count >= uint.MaxValue / sizeof(uint)) return false;
-		var offset = buffer.Count * sizeof(uint);
-		platform.WriteUInt32(buffer.Base, unchecked((int)offset), value);
+#if COPPEROS_NATIVE_SHELL
+		*(uint*)(buffer.Base.Raw + buffer.Count * sizeof(uint)) = value;
+#else
+		platform.WriteUInt32(buffer.Base, unchecked((int)(buffer.Count * sizeof(uint))), value);
+#endif
 		buffer.Count++;
 		return true;
 	}

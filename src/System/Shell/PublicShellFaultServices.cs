@@ -9,7 +9,7 @@ internal static class PublicShellFaultServices
 {
     private const uint BufferSize = 384;
 
-    public static bool WriteFaults<TMemory>(ref TMemory memory, APTR dos, BPTR output,
+    public static unsafe bool WriteFaults<TMemory>(ref TMemory memory, APTR dos, BPTR output,
         APTR codes, uint count) where TMemory : struct, IShellRunnerMemory
     {
         if (output.IsNull) return Fail(dos, DOS.Error.InvalidLock);
@@ -25,7 +25,11 @@ internal static class PublicShellFaultServices
         var success = true;
         for (var index = 0u; index < count && success; index++)
         {
+#if COPPEROS_NATIVE_SHELL
+            var code = *(int*)(codes.Raw + index * sizeof(int));
+#else
             var code = unchecked((int)memory.ReadUInt32(codes, (int)(index * 4)));
+#endif
             var prefix = Text("Fault ");
             var length = 0u;
             while (memory.ReadUInt8(prefix, (int)length) != 0)

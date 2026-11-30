@@ -47,6 +47,7 @@ internal enum ReadArgsCommandTemplate : byte
 // ReadArgs stores one ULONG result per template item.  Keep sequential ABI
 // traversal in this bounded cursor so command code works with named records
 // rather than positional byte offsets.
+#if !COPPEROS_NATIVE_SHELL
 [System.Runtime.InteropServices.StructLayout(
     System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 2)]
 internal struct ShellReadArgsResultCursor
@@ -55,9 +56,16 @@ internal struct ShellReadArgsResultCursor
     internal uint ByteLength;
     internal uint Position;
 }
+#endif
 
 internal static class ShellReadArgsResultCursorCodec
 {
+#if COPPEROS_NATIVE_SHELL
+    // Each fixed result record describes the template's ULONG slots in DOS order.
+    internal static bool IsMappedRecord<TPlatform>(ref TPlatform platform, APTR address, uint size)
+        where TPlatform : struct, IShellPlatform =>
+        address.IsNotNull && address.Raw <= uint.MaxValue - size && platform.IsMapped(address, size);
+#else
     internal static bool TryCreate<TPlatform>(ref TPlatform platform,
         APTR address, uint byteLength, out ShellReadArgsResultCursor cursor)
         where TPlatform : struct, IShellPlatform
@@ -97,6 +105,7 @@ internal static class ShellReadArgsResultCursorCodec
 
     internal static bool IsComplete(ShellReadArgsResultCursor cursor) =>
         cursor.Position == cursor.ByteLength;
+#endif
 }
 
 internal static class ReadArgsCommandSupport

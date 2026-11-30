@@ -20,7 +20,7 @@ internal struct ReadArgsLongValueRecord
 
 internal static class ReadArgsLongValueRecordCodec
 {
-	internal static bool TryRead<TPlatform>(ref TPlatform platform,
+	internal static unsafe bool TryRead<TPlatform>(ref TPlatform platform,
 		APTR address, out ReadArgsLongValueRecord record)
 		where TPlatform : struct, IShellPlatform
 	{
@@ -31,7 +31,11 @@ internal static class ReadArgsLongValueRecordCodec
 			!platform.IsMapped(address, ReadArgsLongValueRecord.Size))
 			return false;
 
+#if COPPEROS_NATIVE_SHELL
+		record = *(ReadArgsLongValueRecord*)address.Raw;
+#else
 		record.Value = unchecked((int)platform.ReadUInt32(address));
+#endif
 		return true;
 	}
 }

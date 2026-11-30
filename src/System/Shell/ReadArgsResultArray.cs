@@ -33,7 +33,7 @@ internal static class ShellReadArgsResultArrayCodec
 		return true;
 	}
 
-	internal static bool TryReadPointer<TPlatform>(ref TPlatform platform,
+	internal static unsafe bool TryReadPointer<TPlatform>(ref TPlatform platform,
 		in ShellReadArgsResultArray results, uint index, out APTR value)
 		where TPlatform : struct, IShellPlatform
 	{
@@ -43,8 +43,12 @@ internal static class ShellReadArgsResultArrayCodec
 		var offset = index * sizeof(uint);
 		if (results.Base.Raw > uint.MaxValue - offset - sizeof(uint))
 			return false;
+#if COPPEROS_NATIVE_SHELL
+		value = *(APTR*)(results.Base.Raw + offset);
+#else
 		var slot = APTR.FromPointer(results.Base.Raw + offset);
 		value = APTR.FromPointer(platform.ReadUInt32(slot));
+#endif
 		return true;
 	}
 }

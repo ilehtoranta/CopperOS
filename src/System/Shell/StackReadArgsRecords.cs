@@ -20,10 +20,19 @@ internal struct StackReadArgsResultRecord
 
 internal static class StackReadArgsResultRecordCodec
 {
-	internal static bool TryRead<TPlatform>(ref TPlatform platform,
+	internal static unsafe bool TryRead<TPlatform>(ref TPlatform platform,
 		APTR address, out StackReadArgsResultRecord record)
 		where TPlatform : struct, IShellPlatform
 	{
+#if COPPEROS_NATIVE_SHELL
+		if (ShellReadArgsResultCursorCodec.IsMappedRecord(ref platform, address, StackReadArgsResultRecord.Size))
+		{
+			record = *(StackReadArgsResultRecord*)address.Raw;
+			return true;
+		}
+		record = default;
+		return false;
+#else
 		record = default;
 		if (!ShellReadArgsResultCursorCodec.TryCreate(ref platform, address,
 			StackReadArgsResultRecord.Size, out var cursor) ||
@@ -31,5 +40,6 @@ internal static class StackReadArgsResultRecordCodec
 				ref cursor, out record.StackNumber) ||
 			!ShellReadArgsResultCursorCodec.IsComplete(cursor)) return false;
 		return true;
+#endif
 	}
 }

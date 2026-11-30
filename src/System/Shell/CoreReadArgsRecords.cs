@@ -26,10 +26,19 @@ internal struct ResidentReadArgsResultRecord
 
 internal static class ResidentReadArgsResultRecordCodec
 {
-	internal static bool TryRead<TPlatform>(ref TPlatform platform,
+	internal static unsafe bool TryRead<TPlatform>(ref TPlatform platform,
 		APTR address, out ResidentReadArgsResultRecord record)
 		where TPlatform : struct, IShellPlatform
 	{
+#if COPPEROS_NATIVE_SHELL
+		if (ShellReadArgsResultCursorCodec.IsMappedRecord(ref platform, address, ResidentReadArgsResultRecord.Size))
+		{
+			record = *(ResidentReadArgsResultRecord*)address.Raw;
+			return true;
+		}
+		record = default;
+		return false;
+#else
 		record = default;
 		if (!ShellReadArgsResultCursorCodec.TryCreate(ref platform, address,
 			ResidentReadArgsResultRecord.Size, out var cursor) ||
@@ -57,6 +66,7 @@ internal static class ResidentReadArgsResultRecordCodec
 			return false;
 		}
 		return true;
+#endif
 	}
 }
 
@@ -74,10 +84,19 @@ internal struct RunReadArgsResultRecord
 
 internal static class RunReadArgsResultRecordCodec
 {
-	internal static bool TryRead<TPlatform>(ref TPlatform platform,
+	internal static unsafe bool TryRead<TPlatform>(ref TPlatform platform,
 		APTR address, out RunReadArgsResultRecord record)
 		where TPlatform : struct, IShellPlatform
 	{
+#if COPPEROS_NATIVE_SHELL
+		if (ShellReadArgsResultCursorCodec.IsMappedRecord(ref platform, address, RunReadArgsResultRecord.Size))
+		{
+			record = *(RunReadArgsResultRecord*)address.Raw;
+			return true;
+		}
+		record = default;
+		return false;
+#else
 		record = default;
 		if (!ShellReadArgsResultCursorCodec.TryCreate(ref platform, address,
 			RunReadArgsResultRecord.Size, out var cursor) ||
@@ -97,6 +116,7 @@ internal static class RunReadArgsResultRecordCodec
 			return false;
 		}
 		return true;
+#endif
 	}
 }
 
@@ -115,10 +135,19 @@ internal struct PathReadArgsResultRecord
 
 internal static class PathReadArgsResultRecordCodec
 {
-	internal static bool TryRead<TPlatform>(ref TPlatform platform,
+	internal static unsafe bool TryRead<TPlatform>(ref TPlatform platform,
 		APTR address, out PathReadArgsResultRecord record)
 		where TPlatform : struct, IShellPlatform
 	{
+#if COPPEROS_NATIVE_SHELL
+		if (ShellReadArgsResultCursorCodec.IsMappedRecord(ref platform, address, PathReadArgsResultRecord.Size))
+		{
+			record = *(PathReadArgsResultRecord*)address.Raw;
+			return true;
+		}
+		record = default;
+		return false;
+#else
 		record = default;
 		if (!ShellReadArgsResultCursorCodec.TryCreate(ref platform, address,
 			PathReadArgsResultRecord.Size, out var cursor) ||
@@ -140,6 +169,7 @@ internal static class PathReadArgsResultRecordCodec
 			return false;
 		}
 		return true;
+#endif
 	}
 }
 
@@ -152,7 +182,7 @@ internal struct PathReadArgsVectorCursor
 
 internal static class PathReadArgsVectorCursorCodec
 {
-	internal static bool TryReadCurrent<TPlatform>(ref TPlatform platform,
+	internal static unsafe bool TryReadCurrent<TPlatform>(ref TPlatform platform,
 		ref PathReadArgsVectorCursor cursor, out APTR value,
 		out bool hasValue)
 		where TPlatform : struct, IShellPlatform
@@ -164,8 +194,12 @@ internal static class PathReadArgsVectorCursorCodec
 		var byteLength = offset + sizeof(uint);
 		if (cursor.Base.Raw > uint.MaxValue - byteLength ||
 			!platform.IsMapped(cursor.Base, byteLength)) return false;
+#if COPPEROS_NATIVE_SHELL
+		value = *(APTR*)(cursor.Base.Raw + offset);
+#else
 		value = APTR.FromPointer(platform.ReadUInt32(cursor.Base,
 			unchecked((int)offset)));
+#endif
 		hasValue = value.IsNotNull;
 		return true;
 	}
