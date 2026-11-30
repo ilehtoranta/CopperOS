@@ -25,9 +25,7 @@ public static class ShellProcessState
     private const uint ContinuationHeadOffset = StreamLeasesOffset + 12;
     public const uint Size = ContinuationHeadOffset + 4;
     private const uint Magic = 0x53505354; // SPST
-    private const uint BindingMagic = 0x53524244; // SRBD
     private const uint Version = 2;
-    private const uint BindingVersion = 1;
     private const uint MaximumBindings = 128;
     private const uint MaximumCommand = 31;
 
@@ -42,12 +40,17 @@ public static class ShellProcessState
     {
         state = APTR.Null;
         failure = ShellProcessStateFailure.Invalid;
-        if (!ShellRunnerBinding.TryFind(ref platform, cli, out var binding, out _, out _) ||
-            binding.IsNotNull || !TryFind(ref platform, cli, out var existing))
+        if (!DosCommandLineInterfaceCodec.IsMapped(ref platform, cli) ||
+            !ShellRunnerBinding.TryReadOwner(ref platform, cli, out var process, out var previous))
             return false;
-        if (existing.IsNotNull) { failure = ShellProcessStateFailure.AlreadyInstalled; return false; }
-        var process = platform.CurrentRunnerProcess();
-        var previous = DosProcessCodec.ReadShellPrivate(ref platform, process);
+        var tag = ReadRecordTag(ref platform, previous);
+        if (tag == ShellRunnerBinding.Magic) return false;
+        if (tag == Magic)
+        {
+            if (MatchesOwner(ref platform, previous, cli, process, HeaderSize, Version))
+                failure = ShellProcessStateFailure.AlreadyInstalled;
+            return false;
+        }
         var commandFile = ShellCliFieldCodec.ReadCommandFile(ref platform, cli);
         var oldName = commandFile.Address;
         var oldLength = 0u;
@@ -71,14 +74,10 @@ public static class ShellProcessState
         platform.WriteUInt32(allocated, 4, Version);
         platform.WriteUInt32(allocated, 8, process.Raw);
         platform.WriteUInt32(allocated, 12, cli.Raw);
-        platform.WriteUInt32(allocated, 16, previous);
-        platform.WriteUInt32(allocated, 20, 0);
+        platform.WriteUInt32(allocated, 16, previous.Raw);
         platform.WriteUInt32(allocated, 24, commandFile.Raw);
-        platform.WriteUInt32(allocated, 28, 0);
         var ownedName = APTR.FromPointer(allocated.Raw + CommandFileOffset);
-        platform.WriteUInt8(ownedName, 0, (byte)oldLength);
-        for (var i = 0u; i < oldLength; i++)
-            platform.WriteUInt8(ownedName, (int)i + 1, platform.ReadUInt8(oldName, (int)i + 1));
+        if (oldName.IsNotNull) platform.Copy(oldName, ownedName, oldLength + 1);
         DosCommandLineInterfaceCodec.WriteCommandFile(ref platform, cli, BPTR.FromAddress(ownedName));
         DosProcessCodec.WriteShellPrivate(ref platform, process, allocated.Raw);
         state = allocated;
@@ -91,28 +90,36 @@ public static class ShellProcessState
         where TPlatform : struct, IShellRunnerBindingPlatform
     {
         state = APTR.Null;
-        var process = platform.CurrentRunnerProcess();
-        if (process.IsNull || cli.IsNull || !DosProcessCodec.IsMapped(ref platform, process) ||
-            !DosCommandLineInterfaceCodec.IsMapped(ref platform, cli) ||
-            DosProcessCodec.ReadCommandLineInterface(ref platform, process).Address != cli) return false;
-        var current = APTR.FromPointer(DosProcessCodec.ReadShellPrivate(ref platform, process));
+        if (!DosCommandLineInterfaceCodec.IsMapped(ref platform, cli) ||
+            !ShellRunnerBinding.TryReadOwner(ref platform, cli, out var process, out var current)) return false;
         for (var depth = 0u; depth < MaximumBindings && current.IsNotNull; depth++)
         {
-            if ((current.Raw & 3) != 0 || current.Raw > uint.MaxValue - 4 ||
-                !platform.IsRunnerBindingMemory(current, 4)) return true;
-            var magic = platform.ReadUInt32(current, 0);
-            if (magic != Magic && magic != BindingMagic) return true;
-            var size = magic == Magic ? HeaderSize : ShellRunnerBinding.Size;
-            if (current.Raw > uint.MaxValue - size || !platform.IsRunnerBindingMemory(current, size) ||
-                platform.ReadUInt32(current, 4) != (magic == Magic ? Version : BindingVersion) ||
-                platform.ReadUInt32(current, 8) != process.Raw ||
-                platform.ReadUInt32(current, 12) != cli.Raw) return false;
-            if (magic == Magic) { state = current; return true; }
-            if (platform.ReadUInt32(current, 16) == 0) return false;
+            var tag = ReadRecordTag(ref platform, current);
+            if (tag == Magic)
+            {
+                if (!MatchesOwner(ref platform, current, cli, process, HeaderSize, Version)) return false;
+                state = current;
+                return true;
+            }
+            if (tag != ShellRunnerBinding.Magic) return true;
+            if (!MatchesOwner(ref platform, current, cli, process, ShellRunnerBinding.Size, ShellRunnerBinding.Version) ||
+                platform.ReadUInt32(current, 16) == 0) return false;
             current = APTR.FromPointer(platform.ReadUInt32(current, 24));
         }
         return current.IsNull;
     }
+
+    private static uint ReadRecordTag<TPlatform>(ref TPlatform platform, APTR record)
+        where TPlatform : struct, IShellRunnerBindingPlatform =>
+        record.IsNotNull && (record.Raw & 3) == 0 && record.Raw <= uint.MaxValue - 4 &&
+        platform.IsRunnerBindingMemory(record, 4) ? platform.ReadUInt32(record) : 0;
+
+    private static bool MatchesOwner<TPlatform>(ref TPlatform platform, APTR record,
+        APTR cli, APTR process, uint size, uint version)
+        where TPlatform : struct, IShellRunnerBindingPlatform =>
+        record.Raw <= uint.MaxValue - size && platform.IsRunnerBindingMemory(record, size) &&
+        platform.ReadUInt32(record, 4) == version &&
+        platform.ReadUInt32(record, 8) == process.Raw && platform.ReadUInt32(record, 12) == cli.Raw;
 
     /// <summary>Copies a script path into the Shell-owned CLI command-file BSTR.</summary>
     public static bool TrySetCommandFile<TPlatform>(ref TPlatform platform, APTR cli,
@@ -243,11 +250,12 @@ public static class ShellProcessState
     public static bool TryRemove<TPlatform>(ref TPlatform platform, APTR cli, APTR state)
         where TPlatform : struct, IShellRunnerBindingPlatform
     {
-        var process = platform.CurrentRunnerProcess();
-        if (state.IsNull || process.IsNull || state.Raw > uint.MaxValue - Size ||
+        if (state.IsNull || state.Raw > uint.MaxValue - Size ||
             !platform.IsRunnerBindingMemory(state, Size) ||
-            !TryFind(ref platform, cli, out var found) || found != state ||
-            DosProcessCodec.ReadShellPrivate(ref platform, process) != state.Raw ||
+            !DosCommandLineInterfaceCodec.IsMapped(ref platform, cli) ||
+            !ShellRunnerBinding.TryReadOwner(ref platform, cli, out var process, out var current) ||
+            state != current || ReadRecordTag(ref platform, state) != Magic ||
+            !MatchesOwner(ref platform, state, cli, process, HeaderSize, Version) ||
             platform.ReadUInt32(state, (int)ContinuationHeadOffset) != 0) return false;
         var name = APTR.FromPointer(state.Raw + CommandFileOffset);
         if (ShellCliFieldCodec.ReadCommandFile(ref platform, cli) != BPTR.FromAddress(name)) return false;

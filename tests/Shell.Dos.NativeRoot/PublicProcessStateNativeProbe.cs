@@ -26,6 +26,16 @@ public static class PublicProcessStateNativeProbe
         return ok ? 0 : 10;
     }
 
+    [M68kEntryPoint]
+    public static int NestedBindingMain()
+    {
+        var marker = APTR.FromPointer(0x00bfe101);
+        APTR.WriteUInt8(marker, 0, 0xe0);
+        var ok = Run();
+        APTR.WriteUInt8(marker, 0, 0xe1);
+        return ok ? 0 : 20;
+    }
+
     private static bool Run()
     {
         var platform = new DosShellNativePlatform(APTR.Null);
@@ -62,6 +72,8 @@ public static class PublicProcessStateNativeProbe
             ok = platform.TryBindScriptFrame(cli, outer) && ok;
             ok = platform.TryBindScriptFrame(cli, inner) && ok;
             ok = platform.TryGetInternalCommandEnabled(cli, (uint)ShellInternalCommand.Echo, out enabled) && enabled == 0 && ok;
+            ok = !ShellProcessState.TryInstall(ref platform, cli, out var rejected, out var failure) &&
+                rejected.IsNull && failure == ShellProcessStateFailure.Invalid && ok;
             ok = !ShellProcessState.TryRemove(ref platform, cli, processState) && ok;
             ok = platform.TryUnbindScriptFrame(cli, inner) && ok;
             ok = platform.TryUnbindScriptFrame(cli, outer) && ok;

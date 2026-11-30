@@ -21,8 +21,19 @@ public interface IShellRunnerBindingPlatform : IShellRunnerMemory
 public static class ShellRunnerBinding
 {
     public const uint Size = 28;
-    private const uint Magic = 0x53524244; // SRBD
-    private const uint Version = 1;
+    internal const uint Magic = 0x53524244; // SRBD
+    internal const uint Version = 1;
+
+    internal static bool TryReadOwner<TPlatform>(ref TPlatform platform, APTR cli,
+        out APTR process, out APTR head) where TPlatform : struct, IShellRunnerBindingPlatform
+    {
+        head = APTR.Null;
+        process = platform.CurrentRunnerProcess();
+        if (process.IsNull || cli.IsNull || !DosProcessCodec.IsMapped(ref platform, process) ||
+            DosProcessCodec.ReadCommandLineInterface(ref platform, process).Address != cli) return false;
+        head = APTR.FromPointer(DosProcessCodec.ReadShellPrivate(ref platform, process));
+        return true;
+    }
 
     /// <summary>Finds the runner belonging to this process and CLI, if any.</summary>
     public static bool TryFind<TPlatform>(ref TPlatform platform, APTR cli,
@@ -30,10 +41,7 @@ public static class ShellRunnerBinding
         where TPlatform : struct, IShellRunnerBindingPlatform
     {
         binding = APTR.Null; frame = APTR.Null; runner = APTR.Null;
-        var process = platform.CurrentRunnerProcess();
-        if (process.IsNull || cli.IsNull || !DosProcessCodec.IsMapped(ref platform, process) ||
-            DosProcessCodec.ReadCommandLineInterface(ref platform, process).Address != cli) return false;
-        var candidate = APTR.FromPointer(DosProcessCodec.ReadShellPrivate(ref platform, process));
+        if (!TryReadOwner(ref platform, cli, out var process, out var candidate)) return false;
         if (candidate.IsNull || (candidate.Raw & 3) != 0 ||
             candidate.Raw > uint.MaxValue - Size || !platform.IsRunnerBindingMemory(candidate, Size) ||
             platform.ReadUInt32(candidate, 0) != Magic) return true;
