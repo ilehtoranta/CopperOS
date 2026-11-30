@@ -1,5 +1,6 @@
 using Amiga;
 using CopperStart.Dos;
+using System.Runtime.InteropServices;
 
 namespace CopperOS.Shell.Dos;
 
@@ -8,6 +9,14 @@ internal static class PublicShellStreamLeaseCore
 {
     private const uint Magic = 0x534C5345; // SLSE
     private const uint Bytes = 12;
+
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private struct StreamLease
+    {
+        public uint Marker;
+        public uint References;
+        public BPTR Handle;
+    }
 
     public static bool TryPrepare(APTR dos, APTR cli, BPTR input, BPTR output,
         BPTR error, uint owned, out ShellStreamLeases leases, out uint created,
@@ -30,42 +39,38 @@ internal static class PublicShellStreamLeaseCore
         if ((owned & 1) != 0)
         {
             leases.Input = New(input);
-            if (leases.Input.IsNull) { failure = DOS.Error.NoFreeStore; return false; }
+            if (leases.Input.IsNull) goto noMemory;
             created |= 1;
         }
         if ((owned & 2) != 0)
         {
             leases.Output = New(output);
-            if (leases.Output.IsNull) { Abort(dos, in leases, created, retained); failure = DOS.Error.NoFreeStore; return false; }
+            if (leases.Output.IsNull) goto noMemory;
             created |= 2;
         }
         if ((owned & 4) != 0)
         {
             leases.Error = New(error);
-            if (leases.Error.IsNull) { Abort(dos, in leases, created, retained); failure = DOS.Error.NoFreeStore; return false; }
+            if (leases.Error.IsNull) goto noMemory;
             created |= 4;
         }
         if (leases.Input.IsNull) leases.Input = Find(input, in leases, in parent);
         if (leases.Output.IsNull) leases.Output = Find(output, in leases, in parent);
         if (leases.Error.IsNull) leases.Error = Find(error, in leases, in parent);
-        if (leases.Input.IsNotNull && !IsCreated(leases.Input, in leases, created))
-        {
-            if (!Retain(ref memory, leases.Input)) { Abort(dos, in leases, created, retained); return false; }
-            retained |= 1;
-        }
-        if (leases.Output.IsNotNull && leases.Output != leases.Input && !IsCreated(leases.Output, in leases, created))
-        {
-            if (!Retain(ref memory, leases.Output)) { Abort(dos, in leases, created, retained); return false; }
-            retained |= 2;
-        }
-        if (leases.Error.IsNotNull && leases.Error != leases.Input && leases.Error != leases.Output &&
-            !IsCreated(leases.Error, in leases, created))
-        {
-            if (!Retain(ref memory, leases.Error)) { Abort(dos, in leases, created, retained); return false; }
-            retained |= 4;
-        }
+        if (!TryRetain(ref memory, leases.Input, in leases, created, 1, ref retained) ||
+            (leases.Output != leases.Input &&
+                !TryRetain(ref memory, leases.Output, in leases, created, 2, ref retained)) ||
+            (leases.Error != leases.Input && leases.Error != leases.Output &&
+                !TryRetain(ref memory, leases.Error, in leases, created, 4, ref retained)))
+            goto abort;
         failure = DOS.Error.None;
         return true;
+
+    noMemory:
+        failure = DOS.Error.NoFreeStore;
+    abort:
+        Abort(dos, in leases, created, retained);
+        return false;
     }
 
     // New leases still belong to the caller until process creation succeeds.
@@ -87,15 +92,14 @@ internal static class PublicShellStreamLeaseCore
         if (leases.Input.IsNotNull) ReleaseOne(dos, leases.Input);
     }
 
-    private static APTR New(BPTR handle)
+    private static unsafe APTR New(BPTR handle)
     {
-        if (handle.IsNull) return APTR.Null;
-        var lease = APTR.FromPointer(global::Amiga.Exec.AllocMem(Bytes,
-            global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
+        var lease = APTR.FromPointer(global::Amiga.Exec.AllocMem(Bytes, global::Amiga.Exec.MemoryFlags.Public));
         if (lease.IsNull) return lease;
-        APTR.WriteUInt32(lease, 0, Magic);
-        APTR.WriteUInt32(lease, 4, 1);
-        APTR.WriteUInt32(lease, 8, handle.Raw);
+        var record = (StreamLease*)lease.Raw;
+        record->References = 1;
+        record->Handle = handle;
+        record->Marker = Magic;
         return lease;
     }
 
@@ -103,51 +107,65 @@ internal static class PublicShellStreamLeaseCore
     { if (lease.IsNotNull) global::Amiga.Exec.FreeMem(lease.Raw, Bytes); }
 
     private static bool ValidOptional(ref CopperSharpNativeDosPlatform memory, APTR lease) =>
-        lease.IsNull || ((lease.Raw & 3) == 0 && lease.Raw <= uint.MaxValue - Bytes &&
+        lease.IsNull || IsValid(ref memory, lease);
+
+    private static unsafe bool IsValid(ref CopperSharpNativeDosPlatform memory, APTR lease)
+    {
+        var record = (StreamLease*)lease.Raw;
+        return lease.IsNotNull && (lease.Raw & 3) == 0 && lease.Raw <= uint.MaxValue - Bytes &&
             memory.IsMapped(lease, Bytes) && global::Amiga.Exec.TypeOfMem(lease) != 0 &&
             global::Amiga.Exec.TypeOfMem(APTR.FromPointer(lease.Raw + Bytes - 4)) != 0 &&
-            APTR.ReadUInt32(lease, 0) == Magic && APTR.ReadUInt32(lease, 4) != 0);
+            record->Marker == Magic && record->References != 0;
+    }
 
     private static APTR Find(BPTR handle, in ShellStreamLeases first, in ShellStreamLeases second)
     {
         if (handle.IsNull) return APTR.Null;
-        if (Matches(first.Input, handle)) return first.Input;
-        if (Matches(first.Output, handle)) return first.Output;
-        if (Matches(first.Error, handle)) return first.Error;
-        if (Matches(second.Input, handle)) return second.Input;
-        if (Matches(second.Output, handle)) return second.Output;
-        if (Matches(second.Error, handle)) return second.Error;
+        var lease = FindIn(handle, in first);
+        if (lease.IsNotNull) return lease;
+        return FindIn(handle, in second);
+    }
+
+    private static APTR FindIn(BPTR handle, in ShellStreamLeases leases)
+    {
+        if (Matches(leases.Input, handle)) return leases.Input;
+        if (Matches(leases.Output, handle)) return leases.Output;
+        if (Matches(leases.Error, handle)) return leases.Error;
         return APTR.Null;
     }
 
-    private static bool Matches(APTR lease, BPTR handle) =>
-        lease.IsNotNull && APTR.ReadUInt32(lease, 8) == handle.Raw;
+    private static unsafe bool Matches(APTR lease, BPTR handle) =>
+        lease.IsNotNull && ((StreamLease*)lease.Raw)->Handle == handle;
 
     private static bool IsCreated(APTR lease, in ShellStreamLeases leases, uint created) =>
         ((created & 1) != 0 && lease == leases.Input) ||
         ((created & 2) != 0 && lease == leases.Output) ||
         ((created & 4) != 0 && lease == leases.Error);
 
-    private static bool Retain(ref CopperSharpNativeDosPlatform memory, APTR lease)
+    private static unsafe bool TryRetain(ref CopperSharpNativeDosPlatform memory, APTR lease,
+        in ShellStreamLeases leases, uint created, uint bit, ref uint retained)
     {
+        if (lease.IsNull || IsCreated(lease, in leases, created)) return true;
+        var record = (StreamLease*)lease.Raw;
         global::Amiga.Exec.Forbid();
-        var valid = ValidOptional(ref memory, lease) && lease.IsNotNull;
-        var count = valid ? APTR.ReadUInt32(lease, 4) : 0;
-        if (count == uint.MaxValue) valid = false;
-        if (valid) APTR.WriteUInt32(lease, 4, count + 1);
+        var valid = IsValid(ref memory, lease) && record->References != uint.MaxValue;
+        if (valid) record->References++;
         global::Amiga.Exec.Permit();
+        if (valid) retained |= bit;
         return valid;
     }
 
-    private static void ReleaseOne(APTR dos, APTR lease)
+    private static unsafe void ReleaseOne(APTR dos, APTR lease)
     {
         var memory = new CopperSharpNativeDosPlatform();
+        var record = (StreamLease*)lease.Raw;
+        var handle = BPTR.Null;
         global::Amiga.Exec.Forbid();
-        var valid = lease.IsNotNull && ValidOptional(ref memory, lease);
-        var count = valid ? APTR.ReadUInt32(lease, 4) - 1 : 0;
-        var handle = valid && count == 0 ? BPTR.FromRaw(APTR.ReadUInt32(lease, 8)) : BPTR.Null;
-        if (valid) APTR.WriteUInt32(lease, 4, count);
-        if (valid && count == 0) APTR.WriteUInt32(lease, 0, 0);
+        if (IsValid(ref memory, lease) && --record->References == 0)
+        {
+            handle = record->Handle;
+            record->Marker = 0;
+        }
         global::Amiga.Exec.Permit();
         if (handle.IsNotNull)
         {
