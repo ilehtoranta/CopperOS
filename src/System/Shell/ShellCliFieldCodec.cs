@@ -1,4 +1,4 @@
-#if COPPEROS_PACKAGED_CLI_CODEC
+#if COPPEROS_PACKAGED_SDK
 global using ShellCliFieldCodec = CopperOS.Shell.PackagedCliFieldCodec;
 using Amiga;
 

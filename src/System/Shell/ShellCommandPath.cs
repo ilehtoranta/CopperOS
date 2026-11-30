@@ -48,12 +48,39 @@ public static class ShellCommandPath
     {
         next = BPTR.Null;
         directory = BPTR.Null;
-        if (node.IsNull || node.Raw > (uint.MaxValue >> 2)) return false;
-        var address = node.Address;
-        if (address.Raw > uint.MaxValue - 8 || !DosPathLockCodec.IsMapped(ref memory, address)) return false;
+        var address = MappedNodeAddress(ref memory, node);
+        if (address.IsNull) return false;
+#if COPPEROS_PACKAGED_SDK
         var entry = DosPathLockCodec.Read(ref memory, address);
         next = entry.Next;
         directory = entry.Lock;
+#else
+        next = DosPathLockCodec.ReadNext(ref memory, address);
+        directory = DosPathLockCodec.ReadLock(ref memory, address);
+#endif
+        return true;
+    }
+
+    private static APTR MappedNodeAddress<TMemory>(ref TMemory memory, BPTR node)
+        where TMemory : struct, IAmigaGuestMemory
+    {
+        if (node.Raw > (uint.MaxValue >> 2)) return APTR.Null;
+        var address = node.Address;
+        return address.Raw <= uint.MaxValue - PathLock.Size &&
+            DosPathLockCodec.IsMapped(ref memory, address) ? address : APTR.Null;
+    }
+
+    private static bool TryReadNext<TMemory>(ref TMemory memory, BPTR node, out BPTR next)
+        where TMemory : struct, IAmigaGuestMemory
+    {
+        next = BPTR.Null;
+        var address = MappedNodeAddress(ref memory, node);
+        if (address.IsNull) return false;
+#if COPPEROS_PACKAGED_SDK
+        next = DosPathLockCodec.Read(ref memory, address).Next;
+#else
+        next = DosPathLockCodec.ReadNext(ref memory, address);
+#endif
         return true;
     }
 
@@ -67,9 +94,9 @@ public static class ShellCommandPath
             return false;
         if (cursor.Fast.IsNotNull)
         {
-            if (!TryReadNode(ref memory, cursor.Fast, out var fast, out _)) return false;
-            if (fast.IsNotNull && !TryReadNode(ref memory, fast, out fast, out _)) return false;
-            if (!TryReadNode(ref memory, cursor.Slow, out var slow, out _)) return false;
+            if (!TryReadNext(ref memory, cursor.Fast, out var fast)) return false;
+            if (fast.IsNotNull && !TryReadNext(ref memory, fast, out fast)) return false;
+            if (!TryReadNext(ref memory, cursor.Slow, out var slow)) return false;
             if (fast.IsNotNull && fast == slow) return false;
             cursor.Fast = fast;
             cursor.Slow = slow;
@@ -184,20 +211,11 @@ public static class ShellCommandPath
                 if (error == 0) error = (int)DOS.Error.ObjectWrongType;
                 break;
             }
-            var node = platform.AllocatePathNode();
-            if (node.IsNull || (node.Raw & 3) != 0 ||
-                node.Raw > uint.MaxValue - 8 || !DosPathLockCodec.IsMapped(ref platform, node))
+            if (!AppendOwnedLock(ref platform, directory, ref head, ref tail))
             {
-                if (node.IsNotNull) platform.FreePathNode(node);
-                platform.ReleasePathLock(directory);
                 error = (int)DOS.Error.NoFreeStore;
                 break;
             }
-            DosPathLockCodec.Write(ref platform, node, new PathLock { Next = BPTR.Null, Lock = directory });
-            var link = BPTR.FromAddress(node);
-            if (tail.IsNull) head = link;
-            else platform.WriteUInt32(tail, 0, link.Raw);
-            tail = node;
         }
         platform.ExitPathRequesters(process, previousWindow);
         if (error == 0 && !TryUpdate(ref platform, cli, head, operation, out var failure))
@@ -243,15 +261,8 @@ public static class ShellCommandPath
         }
         while (start.IsNotNull)
         {
-            if (!TryReadNode(ref platform, start, out var next, out var firstLock)) return false;
-            var cursor = next;
-            while (cursor.IsNotNull)
-            {
-                if (NodesOverlap(start, cursor)) return false;
-                if (!TryReadNode(ref platform, cursor, out var nextCursor, out var otherLock) ||
-                    firstLock.Raw == otherLock.Raw) return false;
-                cursor = nextCursor;
-            }
+            if (!TryReadNode(ref platform, start, out var next, out var firstLock) ||
+                !DisjointFromNode(ref platform, start, firstLock, next)) return false;
             start = next;
         }
         return true;
@@ -263,16 +274,23 @@ public static class ShellCommandPath
         var current = first;
         while (current.IsNotNull)
         {
-            if (!TryReadNode(ref platform, current, out var nextFirst, out var firstLock)) return false;
-            var cursor = second;
-            while (cursor.IsNotNull)
-            {
-                if (NodesOverlap(current, cursor)) return false;
-                if (!TryReadNode(ref platform, cursor, out var next, out var secondLock) ||
-                    firstLock.Raw == secondLock.Raw) return false;
-                cursor = next;
-            }
+            if (!TryReadNode(ref platform, current, out var nextFirst, out var firstLock) ||
+                !DisjointFromNode(ref platform, current, firstLock, second)) return false;
             current = nextFirst;
+        }
+        return true;
+    }
+
+    private static bool DisjointFromNode<TPlatform>(ref TPlatform platform, BPTR node,
+        BPTR directory, BPTR head) where TPlatform : struct, IShellCommandPathPlatform
+    {
+        var cursor = head;
+        while (cursor.IsNotNull)
+        {
+            if (NodesOverlap(node, cursor) ||
+                !TryReadNode(ref platform, cursor, out var next, out var otherLock) ||
+                directory == otherLock) return false;
+            cursor = next;
         }
         return true;
     }
@@ -301,21 +319,35 @@ public static class ShellCommandPath
     {
         failure = ShellCommandPathFailure.NoMemory;
         var copy = platform.DuplicatePathLock(directory);
-        if (copy.IsNull) return false;
+        if (copy.IsNull || !AppendOwnedLock(ref platform, copy, ref head, ref tail)) return false;
+        failure = ShellCommandPathFailure.None;
+        return true;
+    }
+
+    private static bool AppendOwnedLock<TPlatform>(ref TPlatform platform, BPTR directory,
+        ref BPTR head, ref APTR tail) where TPlatform : struct, IShellCommandPathPlatform
+    {
         var node = platform.AllocatePathNode();
-        if (node.IsNull || (node.Raw & 3) != 0 ||
-            node.Raw > uint.MaxValue - 8 || !DosPathLockCodec.IsMapped(ref platform, node))
+        if (node.Raw > uint.MaxValue - PathLock.Size || !DosPathLockCodec.IsMapped(ref platform, node))
         {
             if (node.IsNotNull) platform.FreePathNode(node);
-            platform.ReleasePathLock(copy);
+            platform.ReleasePathLock(directory);
             return false;
         }
-        DosPathLockCodec.Write(ref platform, node, new PathLock { Next = BPTR.Null, Lock = copy });
+        DosPathLockCodec.Write(ref platform, node, new PathLock { Next = BPTR.Null, Lock = directory });
         var link = BPTR.FromAddress(node);
         if (tail.IsNull) head = link;
-        else platform.WriteUInt32(tail, 0, link.Raw);
+        else
+        {
+#if COPPEROS_PACKAGED_SDK
+            var entry = DosPathLockCodec.Read(ref platform, tail);
+            entry.Next = link;
+            DosPathLockCodec.Write(ref platform, tail, in entry);
+#else
+            DosPathLockCodec.WriteNext(ref platform, tail, link);
+#endif
+        }
         tail = node;
-        failure = ShellCommandPathFailure.None;
         return true;
     }
 

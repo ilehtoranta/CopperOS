@@ -132,7 +132,7 @@ internal static class PublicShellPromptServices
         context = default;
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         if (!IsCurrentCli(ref memory, cli, task)) return false;
-#if COPPEROS_PACKAGED_CLI_CODEC
+#if COPPEROS_PACKAGED_SDK
         var value = DosCommandLineInterfaceCodec.Read(ref memory, cli);
         var promptName = value.Prompt;
         var directoryName = value.CurrentDirectoryName;

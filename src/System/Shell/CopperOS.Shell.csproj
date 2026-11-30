@@ -10,7 +10,7 @@
     <NoWarn>1591</NoWarn>
   </PropertyGroup>
   <PropertyGroup Condition="'$(CopperOSUseLocalCopperSharp)' != 'true' or !Exists('$(CopperSharp68kRoot)\Sdk.Amiga\CopperSharp.Sdk.Amiga.csproj')">
-    <DefineConstants>$(DefineConstants);COPPEROS_PACKAGED_CLI_CODEC</DefineConstants>
+    <DefineConstants>$(DefineConstants);COPPEROS_PACKAGED_SDK</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="DosShellNativeForegroundCore.cs;DosShellNativePlatform.Foreground.cs;DosShellPacketStartup.cs;DosShellPublicGlobalListing.cs;PublicShellResidentMutation.cs;PublicShellResidentListing.cs;PublicShellBackgroundCore.cs;PublicShellNewProcessCore.cs;PublicShellImageLease.cs;PublicShellWorkerStartup.cs;PublicShellStreamLeaseCore.cs;PublicShellContinuationCore.cs" />
