@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Amiga;
 using CopperOS.Shell;
 
@@ -5,6 +6,32 @@ namespace CopperOS.Commands.Tests;
 
 public sealed class ShellScriptFrameTests
 {
+    [Fact]
+    public void Native_frame_payload_matches_portable_record_layout()
+    {
+        var words = new[]
+        {
+            nameof(ShellScriptFrameState.Parent), nameof(ShellScriptFrameState.Cli),
+            nameof(ShellScriptFrameState.Input), nameof(ShellScriptFrameState.Output),
+            nameof(ShellScriptFrameState.Error), nameof(ShellScriptFrameState.CurrentDirectory),
+            nameof(ShellScriptFrameState.CurrentLine), nameof(ShellScriptFrameState.CurrentOffset),
+            nameof(ShellScriptFrameState.FailureLimit), nameof(ShellScriptFrameState.LastResult),
+            nameof(ShellScriptFrameState.QuitResult), nameof(ShellScriptFrameState.Condition),
+            nameof(ShellScriptFrameState.Control), nameof(ShellScriptFrameState.Flags),
+            nameof(ShellScriptFrameState.LabelCount), nameof(ShellScriptFrameState.ControlTop),
+            nameof(ShellScriptFrameState.InputState), nameof(ShellScriptFrameState.LabelTop),
+            nameof(ShellScriptFrameState.SignalState), nameof(ShellScriptFrameState.PendingCommand),
+            nameof(ShellScriptFrameState.PendingNextLine), nameof(ShellScriptFrameState.PendingNextOffset),
+            nameof(ShellScriptFrameState.ScriptArguments), nameof(ShellScriptFrameState.ScriptArgumentLength),
+            nameof(ShellScriptFrameState.ScriptKeyTemplate), nameof(ShellScriptFrameState.ScriptKeyTemplateLength),
+        };
+        for (var i = 0; i < words.Length; i++)
+            Assert.Equal(i * 4, Marshal.OffsetOf<ShellScriptFrameState>(words[i]).ToInt32());
+        Assert.Equal(104, Marshal.OffsetOf<ShellScriptFrameState>(nameof(ShellScriptFrameState.PromptExpansion)).ToInt32());
+        Assert.Equal(124, Marshal.OffsetOf<ShellScriptFrameState>(nameof(ShellScriptFrameState.DeferredCommand)).ToInt32());
+        Assert.Equal(ShellScriptFrameCodec.Size, 8u + (uint)Marshal.SizeOf<ShellScriptFrameState>());
+    }
+
     [Fact]
     public void Frame_codec_round_trips_state_and_control_transitions()
     {

@@ -83,9 +83,10 @@ public struct ShellScriptDeferredCommandState
 /// Fixed-width state for one active Shell script frame.
 ///
 /// The structure contains only guest pointers, handles, integers, and flags.
-/// It is intentionally mutable so a native frame codec can update it without
-/// managed allocation or an object graph.
+/// Native code copies this payload directly into the big-endian frame record.
+/// Keep its layout in sync with the portable codec.
 /// </summary>
+[StructLayout(LayoutKind.Sequential, Pack = 2, Size = 144)]
 public struct ShellScriptFrameState
 {
     public APTR Parent;
@@ -127,6 +128,18 @@ public struct ShellScriptFrameState
 /// </summary>
 public static class ShellScriptFrameCodec
 {
+#if COPPEROS_NATIVE_SHELL
+    [StructLayout(LayoutKind.Sequential, Pack = 2, Size = (int)Size)]
+    private struct FrameRecord
+    {
+        public uint Magic;
+        public uint Version;
+        public ShellScriptFrameState State;
+    }
+
+    private static unsafe FrameRecord* GetRecord(APTR frame) => (FrameRecord*)frame.Raw;
+#endif
+
     private const int InputOffset = 16;
     private const int DirectoryOffset = 28;
     private const int CurrentLineOffset = 32;
@@ -159,7 +172,7 @@ public static class ShellScriptFrameCodec
 	public const uint Size = 152;
 	public const uint DefaultFailureLimit = 10;
 
-    public static bool Initialize<TPlatform>(
+    public static unsafe bool Initialize<TPlatform>(
         ref TPlatform platform,
         APTR frame,
         in ShellScriptFrameState initial)
@@ -167,22 +180,42 @@ public static class ShellScriptFrameCodec
     {
         if (frame.IsNull || !platform.IsMapped(frame, Size))
             return false;
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        fixed (ShellScriptFrameState* source = &initial)
+            global::Amiga.Exec.CopyMem(APTR.FromPointer((uint)source),
+                APTR.FromPointer((uint)&record->State), (uint)sizeof(ShellScriptFrameState));
+        record->Version = Version;
+        record->Magic = Magic;
+#else
         platform.Clear(frame, Size);
         platform.WriteUInt32(frame, 0, Magic);
         platform.WriteUInt32(frame, 4, Version);
         WriteState(ref platform, frame, in initial);
+#endif
         return true;
     }
 
-    public static bool TryRead<TPlatform>(
+    public static unsafe bool TryRead<TPlatform>(
         ref TPlatform platform,
         APTR frame,
         out ShellScriptFrameState state)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        state = default;
         if (!HasHeader(ref platform, frame))
+        {
+            state = default;
             return false;
+        }
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        fixed (ShellScriptFrameState* destination = &state)
+            global::Amiga.Exec.CopyMem(APTR.FromPointer((uint)&record->State),
+                APTR.FromPointer((uint)destination), (uint)sizeof(ShellScriptFrameState));
+        return ValidPromptExpansion(in state.PromptExpansion) &&
+            ValidDeferredCommand(ref platform, in state.DeferredCommand);
+#else
+        state = default;
         state.Parent = APTR.FromPointer(platform.ReadUInt32(frame, 8));
         state.Cli = APTR.FromPointer(platform.ReadUInt32(frame, 12));
         state.Input = BPTR.FromRaw(platform.ReadUInt32(frame, InputOffset));
@@ -211,17 +244,35 @@ public static class ShellScriptFrameCodec
 		state.ScriptKeyTemplate = APTR.FromPointer(platform.ReadUInt32(frame, ScriptKeyTemplateOffset));
 		state.ScriptKeyTemplateLength = platform.ReadUInt32(frame, ScriptKeyTemplateLengthOffset);
 		return TryReadContinuations(ref platform, frame, out state.PromptExpansion, out state.DeferredCommand);
+#endif
     }
 
-    private static bool HasHeader<TPlatform>(ref TPlatform platform, APTR frame)
-        where TPlatform : struct, IAmigaGuestMemory =>
-        frame.IsNotNull && platform.IsMapped(frame, Size) &&
-        platform.ReadUInt32(frame, 0) == Magic && platform.ReadUInt32(frame, 4) == Version;
+    private static unsafe bool HasHeader<TPlatform>(ref TPlatform platform, APTR frame)
+        where TPlatform : struct, IAmigaGuestMemory
+    {
+        if (frame.IsNull || !platform.IsMapped(frame, Size)) return false;
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        return record->Magic == Magic && record->Version == Version;
+#else
+        return platform.ReadUInt32(frame, 0) == Magic && platform.ReadUInt32(frame, 4) == Version;
+#endif
+    }
 
-    private static bool ValidateFrame<TPlatform>(ref TPlatform platform, APTR frame)
-        where TPlatform : struct, IAmigaGuestMemory =>
-        HasHeader(ref platform, frame) && TryReadContinuations(ref platform, frame, out _, out _);
+    private static unsafe bool ValidateFrame<TPlatform>(ref TPlatform platform, APTR frame)
+        where TPlatform : struct, IAmigaGuestMemory
+    {
+        if (!HasHeader(ref platform, frame)) return false;
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        return ValidPromptExpansion(in record->State.PromptExpansion) &&
+            ValidDeferredCommand(ref platform, in record->State.DeferredCommand);
+#else
+        return TryReadContinuations(ref platform, frame, out _, out _);
+#endif
+    }
 
+#if !COPPEROS_NATIVE_SHELL
     private static bool TryReadContinuations<TPlatform>(ref TPlatform platform, APTR frame,
         out ShellScriptPromptExpansionState prompt, out ShellScriptDeferredCommandState deferred)
         where TPlatform : struct, IAmigaGuestMemory
@@ -238,6 +289,7 @@ public static class ShellScriptFrameCodec
         deferred.NextOffset = platform.ReadUInt32(frame, DeferredCommandOffset + 16);
         return ValidPromptExpansion(in prompt) && ValidDeferredCommand(ref platform, in deferred);
     }
+#endif
 
     /// <summary>Reads only the control-chain head for freestanding callers.</summary>
     public static bool TryReadControlTop<TPlatform>(
@@ -591,6 +643,7 @@ public static class ShellScriptFrameCodec
         return true;
     }
 
+#if !COPPEROS_NATIVE_SHELL
     private static void WriteState<TPlatform>(
         ref TPlatform platform,
         APTR frame,
@@ -626,25 +679,34 @@ public static class ShellScriptFrameCodec
         WritePromptExpansion(ref platform, frame, in state.PromptExpansion);
         WriteDeferredCommand(ref platform, frame, in state.DeferredCommand);
     }
+#endif
 
-    private static void WritePromptExpansion<TPlatform>(ref TPlatform platform, APTR frame,
+    private static unsafe void WritePromptExpansion<TPlatform>(ref TPlatform platform, APTR frame,
         in ShellScriptPromptExpansionState prompt) where TPlatform : struct, IAmigaGuestMemory
     {
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.PromptExpansion = prompt;
+#else
         platform.WriteUInt32(frame, PromptExpansionOffset, (uint)prompt.Phase);
         platform.WriteUInt32(frame, PromptExpansionOffset + 4, prompt.Cursor.Position);
         platform.WriteUInt32(frame, PromptExpansionOffset + 8, prompt.TemplateLength);
         platform.WriteUInt32(frame, PromptExpansionOffset + 12, prompt.CaptureInput.Raw);
         platform.WriteUInt32(frame, PromptExpansionOffset + 16, prompt.CapturePathLength);
+#endif
     }
 
-    private static void WriteDeferredCommand<TPlatform>(ref TPlatform platform, APTR frame,
+    private static unsafe void WriteDeferredCommand<TPlatform>(ref TPlatform platform, APTR frame,
         in ShellScriptDeferredCommandState deferred) where TPlatform : struct, IAmigaGuestMemory
     {
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.DeferredCommand = deferred;
+#else
         platform.WriteUInt32(frame, DeferredCommandOffset, (uint)deferred.Kind);
         platform.WriteUInt32(frame, DeferredCommandOffset + 4, deferred.Text.Data.Raw);
         platform.WriteUInt32(frame, DeferredCommandOffset + 8, deferred.Text.Length);
         platform.WriteUInt32(frame, DeferredCommandOffset + 12, deferred.NextLine);
         platform.WriteUInt32(frame, DeferredCommandOffset + 16, deferred.NextOffset);
+#endif
     }
 
 	private static bool ValidDeferredCommand<TPlatform>(

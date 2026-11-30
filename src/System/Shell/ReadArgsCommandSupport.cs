@@ -1,5 +1,5 @@
 using Amiga;
-#if COPPEROS_NATIVE_TEMPLATES
+#if COPPEROS_NATIVE_SHELL
 using TemplateText = Amiga.CString;
 #else
 using TemplateText = System.String;
@@ -195,7 +195,7 @@ internal static class ReadArgsCommandSupport
     private static void Write<TPlatform>(ref TPlatform platform, APTR buffer, TemplateData template)
         where TPlatform : struct, IShellPlatform
     {
-#if COPPEROS_NATIVE_TEMPLATES
+#if COPPEROS_NATIVE_SHELL
         var address = APTR.FromPointer(CString.ToUInt32(template.Text));
         if (address.IsNotNull)
             platform.Copy(address, buffer, template.Length + 1);
