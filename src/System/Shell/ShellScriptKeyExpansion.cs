@@ -1,4 +1,5 @@
 using Amiga;
+using System.Runtime.InteropServices;
 
 namespace CopperOS.Shell;
 
@@ -17,34 +18,61 @@ internal struct ShellScriptKeyDirectiveState
 internal static class ShellScriptKeyDirectiveStateCodec
 {
 	public const uint EncodedSize = 6;
-	private const uint Magic0Offset = 0;
-	private const uint Magic1Offset = 1;
-	private const uint OpeningBracketOffset = 2;
-	private const uint ClosingBracketOffset = 3;
-	private const uint DollarMarkerOffset = 4;
-	private const uint DotMarkerOffset = 5;
+	internal enum Marker
+	{
+		OpeningBracket = 2,
+		ClosingBracket = 3,
+		Dollar = 4,
+		Dot = 5,
+	}
+
 	private const byte Magic0 = 0xC3;
 	private const byte Magic1 = 0x58;
+	private const int Magic0Offset = 0;
+	private const int Magic1Offset = 1;
 
-	public static bool TryInitialize<TPlatform>(ref TPlatform platform,
+#if COPPEROS_NATIVE_SHELL
+	// The record follows a variable-length string and can start at an odd address.
+	[StructLayout(LayoutKind.Explicit, Pack = 2, Size = (int)EncodedSize)]
+	private struct DirectiveRecord
+	{
+		[FieldOffset(Magic0Offset)] public byte FirstMagic;
+		[FieldOffset(Magic1Offset)] public byte SecondMagic;
+		[FieldOffset((int)Marker.OpeningBracket)] public byte OpeningBracket;
+		[FieldOffset((int)Marker.ClosingBracket)] public byte ClosingBracket;
+		[FieldOffset((int)Marker.Dollar)] public byte Dollar;
+		[FieldOffset((int)Marker.Dot)] public byte Dot;
+	}
+
+	private static unsafe DirectiveRecord* GetRecord(APTR address) => (DirectiveRecord*)address.Raw;
+#endif
+
+	public static unsafe bool TryInitialize<TPlatform>(ref TPlatform platform,
 		APTR template, uint capacity, uint templateLength)
 		where TPlatform : struct, IShellPlatform
 	{
 		if (!TryLocate(ref platform, template, capacity, templateLength,
 				out var address)) return false;
-		platform.WriteUInt8(address, (int)Magic0Offset, Magic0);
-		platform.WriteUInt8(address, (int)Magic1Offset, Magic1);
-		WriteState(ref platform, address, new ShellScriptKeyDirectiveState
-		{
-			OpeningBracket = (byte)'<',
-			ClosingBracket = (byte)'>',
-			DollarMarker = (byte)'$',
-			DotMarker = (byte)'.',
-		});
+#if COPPEROS_NATIVE_SHELL
+		var record = GetRecord(address);
+		record->FirstMagic = Magic0;
+		record->SecondMagic = Magic1;
+		record->OpeningBracket = (byte)'<';
+		record->ClosingBracket = (byte)'>';
+		record->Dollar = (byte)'$';
+		record->Dot = (byte)'.';
+#else
+		platform.WriteUInt8(address, Magic0Offset, Magic0);
+		platform.WriteUInt8(address, Magic1Offset, Magic1);
+		platform.WriteUInt8(address, (int)Marker.OpeningBracket, (byte)'<');
+		platform.WriteUInt8(address, (int)Marker.ClosingBracket, (byte)'>');
+		platform.WriteUInt8(address, (int)Marker.Dollar, (byte)'$');
+		platform.WriteUInt8(address, (int)Marker.Dot, (byte)'.');
+#endif
 		return true;
 	}
 
-	public static bool TryRead<TPlatform>(ref TPlatform platform,
+	public static unsafe bool TryRead<TPlatform>(ref TPlatform platform,
 		APTR template, uint capacity, uint templateLength,
 		out ShellScriptKeyDirectiveState state)
 		where TPlatform : struct, IShellPlatform
@@ -52,47 +80,56 @@ internal static class ShellScriptKeyDirectiveStateCodec
 		state = default;
 		if (!TryLocate(ref platform, template, capacity, templateLength,
 				out var address) || !HasMagic(ref platform, address)) return false;
+#if COPPEROS_NATIVE_SHELL
+		var record = GetRecord(address);
+		state.OpeningBracket = record->OpeningBracket;
+		state.ClosingBracket = record->ClosingBracket;
+		state.DollarMarker = record->Dollar;
+		state.DotMarker = record->Dot;
+#else
 		state = new ShellScriptKeyDirectiveState
 		{
 			OpeningBracket = platform.ReadUInt8(address,
-				(int)OpeningBracketOffset),
+				(int)Marker.OpeningBracket),
 			ClosingBracket = platform.ReadUInt8(address,
-				(int)ClosingBracketOffset),
+				(int)Marker.ClosingBracket),
 			DollarMarker = platform.ReadUInt8(address,
-				(int)DollarMarkerOffset),
-			DotMarker = platform.ReadUInt8(address, (int)DotMarkerOffset),
+				(int)Marker.Dollar),
+			DotMarker = platform.ReadUInt8(address, (int)Marker.Dot),
 		};
+#endif
 		return true;
 	}
 
-	public static bool TryWrite<TPlatform>(ref TPlatform platform,
-		APTR template, uint capacity, uint templateLength,
-		in ShellScriptKeyDirectiveState state)
+	public static unsafe bool TrySetMarker<TPlatform>(ref TPlatform platform,
+		APTR template, uint capacity, uint templateLength, Marker marker, byte value)
 		where TPlatform : struct, IShellPlatform
 	{
-		if (!TryLocate(ref platform, template, capacity, templateLength,
+		if (value == 0 || !TryLocate(ref platform, template, capacity, templateLength,
 				out var address) || !HasMagic(ref platform, address)) return false;
-		WriteState(ref platform, address, in state);
+#if COPPEROS_NATIVE_SHELL
+		var record = GetRecord(address);
+		switch (marker)
+		{
+			case Marker.OpeningBracket: record->OpeningBracket = value; break;
+			case Marker.ClosingBracket: record->ClosingBracket = value; break;
+			case Marker.Dollar: record->Dollar = value; break;
+			case Marker.Dot: record->Dot = value; break;
+		}
+#else
+		platform.WriteUInt8(address, (int)marker, value);
+#endif
 		return true;
 	}
 
-	private static void WriteState<TPlatform>(ref TPlatform platform,
-		APTR address, in ShellScriptKeyDirectiveState state)
-		where TPlatform : struct, IShellPlatform
-	{
-		platform.WriteUInt8(address, (int)OpeningBracketOffset,
-			state.OpeningBracket);
-		platform.WriteUInt8(address, (int)ClosingBracketOffset,
-			state.ClosingBracket);
-		platform.WriteUInt8(address, (int)DollarMarkerOffset,
-			state.DollarMarker);
-		platform.WriteUInt8(address, (int)DotMarkerOffset, state.DotMarker);
-	}
-
-	private static bool HasMagic<TPlatform>(ref TPlatform platform,
+	private static unsafe bool HasMagic<TPlatform>(ref TPlatform platform,
 		APTR address) where TPlatform : struct, IShellPlatform =>
-		platform.ReadUInt8(address, (int)Magic0Offset) == Magic0 &&
-		platform.ReadUInt8(address, (int)Magic1Offset) == Magic1;
+#if COPPEROS_NATIVE_SHELL
+		GetRecord(address)->FirstMagic == Magic0 && GetRecord(address)->SecondMagic == Magic1;
+#else
+		platform.ReadUInt8(address, Magic0Offset) == Magic0 &&
+		platform.ReadUInt8(address, Magic1Offset) == Magic1;
+#endif
 
 	private static bool TryLocate<TPlatform>(ref TPlatform platform,
 		APTR template, uint capacity, uint templateLength, out APTR address)
@@ -128,10 +165,21 @@ internal struct ShellScriptDefaultEntry
 internal static class ShellScriptDefaultEntryCodec
 {
 	public const uint HeaderSize = 4;
-	private const uint NameLengthOffset = 0;
-	private const uint ValueLengthOffset = 2;
+	private const int NameLengthOffset = 0;
+	private const int ValueLengthOffset = 2;
+#if COPPEROS_NATIVE_SHELL
+	// Payload lengths are byte counts, so successive headers can have either parity.
+	[StructLayout(LayoutKind.Explicit, Pack = 2, Size = (int)HeaderSize)]
+	private struct DefaultHeader
+	{
+		[FieldOffset(NameLengthOffset)] public byte NameLengthHigh;
+		[FieldOffset(NameLengthOffset + 1)] public byte NameLengthLow;
+		[FieldOffset(ValueLengthOffset)] public byte ValueLengthHigh;
+		[FieldOffset(ValueLengthOffset + 1)] public byte ValueLengthLow;
+	}
+#endif
 
-	public static bool TryRead<TPlatform>(ref TPlatform platform, APTR storage,
+	public static unsafe bool TryRead<TPlatform>(ref TPlatform platform, APTR storage,
 		uint capacity, uint position, out ShellScriptDefaultEntry entry)
 		where TPlatform : struct, IShellPlatform
 	{
@@ -142,8 +190,14 @@ internal static class ShellScriptDefaultEntryCodec
 			return false;
 		var header = APTR.FromPointer(storage.Raw + position);
 		if (!platform.IsMapped(header, HeaderSize)) return false;
+#if COPPEROS_NATIVE_SHELL
+		var lengths = (DefaultHeader*)header.Raw;
+		var nameLength = (ushort)((lengths->NameLengthHigh << 8) | lengths->NameLengthLow);
+		var valueLength = (ushort)((lengths->ValueLengthHigh << 8) | lengths->ValueLengthLow);
+#else
 		var nameLength = ReadUInt16(ref platform, header, NameLengthOffset);
 		var valueLength = ReadUInt16(ref platform, header, ValueLengthOffset);
+#endif
 		var encodedLength = HeaderSize + nameLength + valueLength;
 		if (encodedLength > capacity - position ||
 			storage.Raw > uint.MaxValue - position - encodedLength ||
@@ -160,7 +214,7 @@ internal static class ShellScriptDefaultEntryCodec
 		return true;
 	}
 
-	public static bool TryWrite<TPlatform>(ref TPlatform platform, APTR storage,
+	public static unsafe bool TryWrite<TPlatform>(ref TPlatform platform, APTR storage,
 		uint capacity, uint position, in ShellScriptDefaultEntry entry)
 		where TPlatform : struct, IShellPlatform
 	{
@@ -176,8 +230,16 @@ internal static class ShellScriptDefaultEntryCodec
 				entry.ValueLength)))
 			return false;
 		var header = APTR.FromPointer(storage.Raw + position);
+#if COPPEROS_NATIVE_SHELL
+		var lengths = (DefaultHeader*)header.Raw;
+		lengths->NameLengthHigh = (byte)(entry.NameLength >> 8);
+		lengths->NameLengthLow = (byte)entry.NameLength;
+		lengths->ValueLengthHigh = (byte)(entry.ValueLength >> 8);
+		lengths->ValueLengthLow = (byte)entry.ValueLength;
+#else
 		WriteUInt16(ref platform, header, NameLengthOffset, entry.NameLength);
 		WriteUInt16(ref platform, header, ValueLengthOffset, entry.ValueLength);
+#endif
 		if (entry.NameLength != 0)
 			platform.Copy(entry.Name, APTR.FromPointer(header.Raw + HeaderSize),
 				entry.NameLength);
@@ -192,6 +254,7 @@ internal static class ShellScriptDefaultEntryCodec
 		value.IsNotNull && value.Raw <= uint.MaxValue - length &&
 		platform.IsMapped(value, length);
 
+#if !COPPEROS_NATIVE_SHELL
 	private static ushort ReadUInt16<TPlatform>(ref TPlatform platform,
 		APTR value, uint fieldOffset) where TPlatform : struct, IShellPlatform =>
 		(ushort)((platform.ReadUInt8(value, (int)fieldOffset) << 8) |
@@ -204,6 +267,7 @@ internal static class ShellScriptDefaultEntryCodec
 		platform.WriteUInt8(value, (int)fieldOffset, (byte)(number >> 8));
 		platform.WriteUInt8(value, (int)(fieldOffset + 1), (byte)number);
 	}
+#endif
 }
 
 /// <summary>
@@ -223,43 +287,25 @@ public static class ShellScriptKeyExpansion
 
     public static bool TrySetBracket<TPlatform>(ref TPlatform platform,
         APTR template, uint templateLength, uint opening, byte value)
-        where TPlatform : struct, IShellPlatform
-    {
-        if (opening > 1 || value == 0 ||
-            !ShellScriptKeyDirectiveStateCodec.TryRead(ref platform, template,
-                TemplateBufferCapacity, templateLength, out var state))
-            return false;
-        if (opening == 0) state.OpeningBracket = value;
-        else state.ClosingBracket = value;
-        return ShellScriptKeyDirectiveStateCodec.TryWrite(ref platform,
-            template, TemplateBufferCapacity, templateLength, in state);
-    }
+        where TPlatform : struct, IShellPlatform =>
+        opening <= 1 && ShellScriptKeyDirectiveStateCodec.TrySetMarker(ref platform,
+            template, TemplateBufferCapacity, templateLength,
+            opening == 0 ? ShellScriptKeyDirectiveStateCodec.Marker.OpeningBracket :
+                ShellScriptKeyDirectiveStateCodec.Marker.ClosingBracket, value);
 
     public static bool TrySetDollar<TPlatform>(ref TPlatform platform,
         APTR template, uint templateLength, byte value)
-        where TPlatform : struct, IShellPlatform
-    {
-        if (value == 0 ||
-            !ShellScriptKeyDirectiveStateCodec.TryRead(ref platform, template,
-                TemplateBufferCapacity, templateLength, out var state))
-            return false;
-        state.DollarMarker = value;
-        return ShellScriptKeyDirectiveStateCodec.TryWrite(ref platform,
-            template, TemplateBufferCapacity, templateLength, in state);
-    }
+        where TPlatform : struct, IShellPlatform =>
+        ShellScriptKeyDirectiveStateCodec.TrySetMarker(ref platform,
+            template, TemplateBufferCapacity, templateLength,
+            ShellScriptKeyDirectiveStateCodec.Marker.Dollar, value);
 
     public static bool TrySetDot<TPlatform>(ref TPlatform platform,
         APTR template, uint templateLength, byte value)
-        where TPlatform : struct, IShellPlatform
-    {
-        if (value == 0 ||
-            !ShellScriptKeyDirectiveStateCodec.TryRead(ref platform, template,
-                TemplateBufferCapacity, templateLength, out var state))
-            return false;
-        state.DotMarker = value;
-        return ShellScriptKeyDirectiveStateCodec.TryWrite(ref platform,
-            template, TemplateBufferCapacity, templateLength, in state);
-    }
+        where TPlatform : struct, IShellPlatform =>
+        ShellScriptKeyDirectiveStateCodec.TrySetMarker(ref platform,
+            template, TemplateBufferCapacity, templateLength,
+            ShellScriptKeyDirectiveStateCodec.Marker.Dot, value);
 
     public static bool TryGetDot<TPlatform>(ref TPlatform platform,
         APTR template, uint templateLength, out byte dot)
