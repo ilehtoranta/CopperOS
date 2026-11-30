@@ -6,6 +6,31 @@ namespace CopperOS.Commands.Tests;
 public sealed class ShellProcessContinuationTests
 {
     [Theory]
+    [InlineData(ShellProcessContinuationState.Pending)]
+    [InlineData(ShellProcessContinuationState.Running)]
+    public void Polling_preserves_the_stored_result_until_a_terminal_observation(
+        ShellProcessContinuationState state)
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        APTR cli = new(8);
+        APTR record = new(3000);
+        ShellProcessContinuation value = new()
+        {
+            ParentCli = cli, State = state, Result = 17,
+        };
+        Assert.True(ShellProcessContinuationCodec.Initialize(ref platform, record, in value));
+        platform.Store.ContinuationObservedState = state;
+        platform.Store.ContinuationResult = 22;
+
+        Assert.True(ShellProcessContinuationPolling.TryPoll(ref platform,
+            cli, record, out var observed, out var result));
+        Assert.Equal(state, observed);
+        Assert.Equal(17, result);
+        Assert.True(ShellProcessContinuationCodec.TryRead(ref platform, record, out var stored));
+        Assert.Equal(17, stored.Result);
+    }
+
+    [Theory]
     [InlineData(ShellProcessContinuationState.Completed)]
     [InlineData(ShellProcessContinuationState.Aborted)]
     [InlineData(ShellProcessContinuationState.Failed)]

@@ -36,7 +36,7 @@ internal static unsafe class PublicShellContinuationCore
         reservation = APTR.Null;
         failure = DOS.Error.ObjectWrongType;
         if (!ShellProcessState.TryGetContinuationHead(ref shell, cli, out var present, out var head) ||
-            !present || !ShellProcessContinuationCodec.TryRead(ref shell, record, out var value) ||
+            !present || !ShellProcessContinuationCodec.TryReadStatus(ref shell, record, out var value) ||
             (value.ParentCli.IsNotNull && value.ParentCli != cli) ||
             value.State != ShellProcessContinuationState.Running ||
             (value.Flags & (uint)ShellProcessContinuationFlags.ResourcesClosed) != 0 ||
@@ -127,9 +127,7 @@ internal static unsafe class PublicShellContinuationCore
             result = 0;
             return true;
         }
-        if (!ShellProcessContinuationCodec.TryRead(ref shell, record, out var current) ||
-            !ShellProcessContinuationCodec.TrySetFlags(ref shell, record,
-                (ShellProcessContinuationFlags)(current.Flags | (uint)ShellProcessContinuationFlags.ResourcesClosed)))
+        if (!ShellProcessContinuationCodec.TryMarkResourcesClosed(ref shell, record))
             return false;
         state = ShellProcessContinuationState.Completed;
         return true;
@@ -144,8 +142,7 @@ internal static unsafe class PublicShellContinuationCore
         found = true;
         if (!Poll(ref shell, cli, record, out var observed, out var state, out var result, out _) ||
             !observed || state != ShellProcessContinuationState.Completed ||
-            !ShellProcessContinuationCodec.TryRead(ref shell, record, out var current) ||
-            current.State is ShellProcessContinuationState.Pending or ShellProcessContinuationState.Running ||
+            !ShellProcessContinuationCodec.TryReadStatus(ref shell, record, out var current) ||
             current.State != ShellProcessContinuationState.Completed || current.Result != result ||
             (current.Flags & (uint)ShellProcessContinuationFlags.ResourcesClosed) == 0 ||
             flags != (current.Flags & ~(uint)ShellProcessContinuationFlags.ResourcesClosed) ||

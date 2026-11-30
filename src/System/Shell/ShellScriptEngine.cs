@@ -1369,7 +1369,7 @@ public static partial class ShellScriptEngine
 				deferred.NextLine = nextLine;
 				deferred.NextOffset = nextOffset;
 			}
-			if (!ShellProcessContinuationCodec.TryRead(ref platform,
+			if (!ShellProcessContinuationCodec.TryReadStatus(ref platform,
 					pendingContinuation, out var pendingState) ||
 				pendingState.ParentCli.Raw != state.Cli.Raw ||
 				(hasDeferredCommand &&
@@ -1834,7 +1834,7 @@ public static partial class ShellScriptEngine
 		{
 			expansion.Phase =
 				ShellScriptPromptExpansionPhase.WaitingCommand;
-				if (!ShellProcessContinuationCodec.TryRead(ref platform,
+				if (!ShellProcessContinuationCodec.TryReadStatus(ref platform,
 					continuation, out var pendingState) ||
 					pendingState.ParentCli.Raw != state.Cli.Raw ||
 					!ShellScriptFrameCodec.TrySetPromptExpansion(ref platform,
