@@ -1,4 +1,7 @@
 using Amiga;
+#if COPPEROS_NATIVE_SHELL
+using System.Runtime.InteropServices;
+#endif
 
 namespace CopperOS.Shell;
 
@@ -10,6 +13,19 @@ public static class ShellFrameResources
     private const uint ControlKind = 1;
     private const uint LabelKind = 2;
     private const uint ContinuationKind = 3;
+
+#if COPPEROS_NATIVE_SHELL
+    [StructLayout(LayoutKind.Sequential, Pack = 2, Size = (int)HeaderBytes)]
+    private struct ResourceHeader
+    {
+        public uint Magic;
+        public APTR Frame;
+        public uint Kind;
+        public uint TotalBytes;
+    }
+
+    private static unsafe ResourceHeader* GetHeader(APTR allocation) => (ResourceHeader*)allocation.Raw;
+#endif
 
     public static APTR AllocateControl<TMemory>(ref TMemory memory, APTR frame)
         where TMemory : struct, IShellRunnerMemory =>
@@ -53,88 +69,82 @@ public static class ShellFrameResources
 
     /// <summary>Checks both lists before the caller detaches the frame.</summary>
     public static bool CanRelease<TMemory>(ref TMemory memory, APTR frame)
-        where TMemory : struct, IShellRunnerMemory
+        where TMemory : struct, IShellRunnerMemory =>
+        TryReadReleasableHeads(ref memory, frame, out _, out _);
+
+    private static bool TryReadReleasableHeads<TMemory>(ref TMemory memory, APTR frame,
+        out APTR controlTop, out APTR labelTop) where TMemory : struct, IShellRunnerMemory
     {
+        controlTop = APTR.Null;
+        labelTop = APTR.Null;
         if (!ValidFrame(ref memory, frame)) return false;
-        var control = memory.ReadUInt32(frame, 68);
+        ShellScriptFrameCodec.ReadResourceHeads(ref memory, frame,
+            out controlTop, out labelTop, out var expectedLabels);
+        var control = controlTop;
         var fast = control;
-        var labels = memory.ReadUInt32(frame, 76);
-        var expectedLabels = memory.ReadUInt32(frame, 64);
-        while (control != 0)
+        while (control.IsNotNull)
         {
             if (!TryNextControl(ref memory, frame, control, out control) ||
                 !TryNextControl(ref memory, frame, fast, out fast) ||
                 !TryNextControl(ref memory, frame, fast, out fast) ||
-                (control != 0 && control == fast)) return false;
+                (control.IsNotNull && control == fast)) return false;
         }
+        var labels = labelTop;
         var count = 0u;
         fast = labels;
-        while (labels != 0)
+        while (labels.IsNotNull)
         {
             if (count == expectedLabels ||
                 !TryNextLabel(ref memory, frame, labels, out labels) ||
                 !TryNextLabel(ref memory, frame, fast, out fast) ||
                 !TryNextLabel(ref memory, frame, fast, out fast) ||
-                (labels != 0 && labels == fast)) return false;
+                (labels.IsNotNull && labels == fast)) return false;
             count++;
         }
         return count == expectedLabels;
     }
 
     private static bool TryNextControl<TMemory>(ref TMemory memory, APTR frame,
-        uint raw, out uint next) where TMemory : struct, IShellRunnerMemory
+        APTR record, out APTR next) where TMemory : struct, IShellRunnerMemory
     {
-        next = 0;
-        if (raw == 0) return true;
-        var record = APTR.FromPointer(raw);
-        if (!ValidRecord(ref memory, frame, record, ControlKind, out _) ||
-            !ShellScriptControlCodec.TryReadMappedLink(ref memory, record, out var parent, out _, out _)) return false;
-        next = parent.Raw;
-        return true;
+        next = APTR.Null;
+        return record.IsNull ||
+            (ValidRecord(ref memory, frame, record, ControlKind, out _) &&
+                ShellScriptControlCodec.TryReadMappedLink(ref memory, record, out next, out _, out _));
     }
 
     private static bool TryNextLabel<TMemory>(ref TMemory memory, APTR frame,
-        uint raw, out uint next) where TMemory : struct, IShellRunnerMemory
+        APTR record, out APTR next) where TMemory : struct, IShellRunnerMemory
     {
-        next = 0;
-        if (raw == 0) return true;
-        var record = APTR.FromPointer(raw);
-        if (!ValidRecord(ref memory, frame, record, LabelKind, out var total) ||
-            memory.ReadUInt32(record, 0) != ShellScriptLabelCodec.Magic ||
-            memory.ReadUInt32(record, 4) != ShellScriptLabelCodec.Version) return false;
-        var nameLength = memory.ReadUInt32(record, 16);
-        if (nameLength == 0 || nameLength != total - HeaderBytes - ShellScriptLabelCodec.Size ||
-            memory.ReadUInt32(record, 12) != record.Raw + ShellScriptLabelCodec.Size) return false;
-        next = memory.ReadUInt32(record, 8);
-        return true;
+        next = APTR.Null;
+        return record.IsNull ||
+            (ValidRecord(ref memory, frame, record, LabelKind, out var total) &&
+                ShellScriptLabelCodec.TryReadMappedOwnedLink(ref memory, record,
+                    total - HeaderBytes - ShellScriptLabelCodec.Size, out next));
     }
 
     /// <summary>Detaches and frees all remaining frame-owned blocks and labels.</summary>
     public static bool Release<TMemory>(ref TMemory memory, APTR frame)
         where TMemory : struct, IShellRunnerMemory
     {
-        if (!CanRelease(ref memory, frame)) return false;
-        var control = memory.ReadUInt32(frame, 68);
-        var labels = memory.ReadUInt32(frame, 76);
-        memory.WriteUInt32(frame, 68, 0);
-        memory.WriteUInt32(frame, 76, 0);
-        memory.WriteUInt32(frame, 64, 0);
-        while (control != 0)
+        if (!TryReadReleasableHeads(ref memory, frame, out var control, out var labels)) return false;
+        ShellScriptFrameCodec.ClearResourceHeads(ref memory, frame);
+        while (control.IsNotNull)
         {
-            var record = APTR.FromPointer(control);
-            control = ShellScriptControlCodec.ReadMappedParent(ref memory, record).Raw;
+            var record = control;
+            control = ShellScriptControlCodec.ReadMappedParent(ref memory, record);
             if (!FreeControl(ref memory, frame, record)) return false;
         }
-        while (labels != 0)
+        while (labels.IsNotNull)
         {
-            var record = APTR.FromPointer(labels);
-            labels = memory.ReadUInt32(record, 8);
+            var record = labels;
+            labels = ShellScriptLabelCodec.ReadMappedParent(ref memory, record);
             if (!FreeLabel(ref memory, frame, record)) return false;
         }
         return true;
     }
 
-    private static APTR Allocate<TMemory>(ref TMemory memory, APTR frame, uint kind,
+    private static unsafe APTR Allocate<TMemory>(ref TMemory memory, APTR frame, uint kind,
         uint recordBytes, uint extraBytes, out APTR extra)
         where TMemory : struct, IShellRunnerMemory
     {
@@ -150,41 +160,58 @@ public static class ShellFrameResources
             return APTR.Null;
         }
         memory.Clear(allocation, total);
+#if COPPEROS_NATIVE_SHELL
+        var header = GetHeader(allocation);
+        header->Frame = frame;
+        header->Kind = kind;
+        header->TotalBytes = total;
+        header->Magic = HeaderMagic;
+#else
         memory.WriteUInt32(allocation, 0, HeaderMagic);
         memory.WriteUInt32(allocation, 4, frame.Raw);
         memory.WriteUInt32(allocation, 8, kind);
         memory.WriteUInt32(allocation, 12, total);
+#endif
         var record = APTR.FromPointer(allocation.Raw + HeaderBytes);
         if (extraBytes != 0) extra = APTR.FromPointer(record.Raw + recordBytes);
         return record;
     }
 
-    private static bool Free<TMemory>(ref TMemory memory, APTR frame, APTR record, uint kind)
+    private static unsafe bool Free<TMemory>(ref TMemory memory, APTR frame, APTR record, uint kind)
         where TMemory : struct, IShellRunnerMemory
     {
         if (!ValidRecord(ref memory, frame, record, kind, out var total)) return false;
         var allocation = APTR.FromPointer(record.Raw - HeaderBytes);
+#if COPPEROS_NATIVE_SHELL
+        GetHeader(allocation)->Magic = 0;
+#else
         memory.WriteUInt32(allocation, 0, 0);
+#endif
         memory.FreeRunnerMemory(allocation, total);
         return true;
     }
 
     private static bool ValidFrame<TMemory>(ref TMemory memory, APTR frame)
         where TMemory : struct, IShellRunnerMemory =>
-        frame.IsNotNull && frame.Raw <= uint.MaxValue - ShellScriptFrameCodec.Size &&
-        memory.IsMapped(frame, ShellScriptFrameCodec.Size) &&
-        memory.ReadUInt32(frame, 0) == ShellScriptFrameCodec.Magic &&
-        memory.ReadUInt32(frame, 4) == ShellScriptFrameCodec.Version;
+        frame.Raw <= uint.MaxValue - ShellScriptFrameCodec.Size &&
+        ShellScriptFrameCodec.HasHeader(ref memory, frame);
 
-    private static bool ValidRecord<TMemory>(ref TMemory memory, APTR frame, APTR record,
+    private static unsafe bool ValidRecord<TMemory>(ref TMemory memory, APTR frame, APTR record,
         uint kind, out uint total) where TMemory : struct, IShellRunnerMemory
     {
         total = 0;
-        if (record.IsNull || record.Raw < HeaderBytes || (record.Raw & 3) != 0) return false;
+        if (record.Raw < HeaderBytes || (record.Raw & 3) != 0) return false;
         var allocation = APTR.FromPointer(record.Raw - HeaderBytes);
-        if (!memory.IsMapped(allocation, HeaderBytes) || memory.ReadUInt32(allocation, 0) != HeaderMagic ||
+        if (!memory.IsMapped(allocation, HeaderBytes)) return false;
+#if COPPEROS_NATIVE_SHELL
+        var header = GetHeader(allocation);
+        if (header->Magic != HeaderMagic || header->Frame != frame || header->Kind != kind) return false;
+        total = header->TotalBytes;
+#else
+        if (memory.ReadUInt32(allocation, 0) != HeaderMagic ||
             memory.ReadUInt32(allocation, 4) != frame.Raw || memory.ReadUInt32(allocation, 8) != kind) return false;
         total = memory.ReadUInt32(allocation, 12);
+#endif
         var minimum = HeaderBytes + (kind == ControlKind ? ShellScriptControlCodec.Size :
             kind == LabelKind ? ShellScriptLabelCodec.Size : ShellProcessContinuationCodec.Size);
         return total >= minimum && (kind != ControlKind || total == minimum) &&

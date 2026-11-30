@@ -131,6 +131,14 @@ public static class ShellScriptFrameCodec
     private const ShellScriptFrameFlags BranchFlags = ShellScriptFrameFlags.ConditionFalse |
         ShellScriptFrameFlags.Skipping | ShellScriptFrameFlags.ElseSeen;
 
+    internal struct ScriptPosition
+    {
+        public APTR Cli;
+        public BPTR Input;
+        public uint Line;
+        public uint Offset;
+    }
+
 #if COPPEROS_NATIVE_SHELL
     [StructLayout(LayoutKind.Sequential, Pack = 2, Size = (int)Size)]
     private struct FrameRecord
@@ -266,7 +274,7 @@ public static class ShellScriptFrameCodec
 #endif
     }
 
-    private static unsafe bool HasHeader<TPlatform>(ref TPlatform platform, APTR frame)
+    internal static unsafe bool HasHeader<TPlatform>(ref TPlatform platform, APTR frame)
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (frame.IsNull || !platform.IsMapped(frame, Size)) return false;
@@ -275,6 +283,36 @@ public static class ShellScriptFrameCodec
         return record->Magic == Magic && record->Version == Version;
 #else
         return platform.ReadUInt32(frame, 0) == Magic && platform.ReadUInt32(frame, 4) == Version;
+#endif
+    }
+
+    internal static unsafe void ReadResourceHeads<TMemory>(ref TMemory memory, APTR frame,
+        out APTR control, out APTR labels, out uint labelCount) where TMemory : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        control = record->State.ControlTop;
+        labels = record->State.LabelTop;
+        labelCount = record->State.LabelCount;
+#else
+        control = APTR.FromPointer(memory.ReadUInt32(frame, ControlTopOffset));
+        labels = APTR.FromPointer(memory.ReadUInt32(frame, LabelTopOffset));
+        labelCount = memory.ReadUInt32(frame, LabelCountOffset);
+#endif
+    }
+
+    internal static unsafe void ClearResourceHeads<TMemory>(ref TMemory memory, APTR frame)
+        where TMemory : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        record->State.ControlTop = APTR.Null;
+        record->State.LabelTop = APTR.Null;
+        record->State.LabelCount = 0;
+#else
+        memory.WriteUInt32(frame, ControlTopOffset, 0);
+        memory.WriteUInt32(frame, LabelTopOffset, 0);
+        memory.WriteUInt32(frame, LabelCountOffset, 0);
 #endif
     }
 
@@ -504,6 +542,26 @@ public static class ShellScriptFrameCodec
     {
         if (!ValidateFrame(ref platform, frame)) return false;
         WritePosition(ref platform, frame, line, offset);
+        return true;
+    }
+
+    internal static unsafe bool TryReadScriptPosition<TMemory>(ref TMemory memory, APTR frame,
+        out ScriptPosition position) where TMemory : struct, IAmigaGuestMemory
+    {
+        position = default;
+        if (!ValidateFrame(ref memory, frame)) return false;
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        position.Cli = record->State.Cli;
+        position.Input = record->State.Input;
+        position.Line = record->State.CurrentLine;
+        position.Offset = record->State.CurrentOffset;
+#else
+        position.Cli = APTR.FromPointer(memory.ReadUInt32(frame, 12));
+        position.Input = BPTR.FromRaw(memory.ReadUInt32(frame, InputOffset));
+        position.Line = memory.ReadUInt32(frame, CurrentLineOffset);
+        position.Offset = memory.ReadUInt32(frame, CurrentOffsetField);
+#endif
         return true;
     }
 

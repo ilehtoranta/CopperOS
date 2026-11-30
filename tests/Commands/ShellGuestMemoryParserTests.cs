@@ -131,6 +131,14 @@ public sealed class ShellGuestMemoryParserTests
         Assert.Equal(before, memory.Memory.Bytes);
         Assert.Empty(memory.State.ReleasedMemory);
         memory.WriteUInt32(label, 8, 0);
+
+        memory.WriteUInt32(label, 12, name.Raw + 1);
+        before = (byte[])memory.Memory.Bytes.Clone();
+        Assert.False(ShellFrameResources.Release(ref memory, frame));
+        Assert.Equal(before, memory.Memory.Bytes);
+        Assert.Empty(memory.State.ReleasedMemory);
+        memory.WriteUInt32(label, 12, name.Raw);
+
         Assert.True(ShellFrameResources.Release(ref memory, frame));
         Assert.Equal(0u, memory.ReadUInt32(frame, 64));
         Assert.Equal(0u, memory.ReadUInt32(frame, 68));
