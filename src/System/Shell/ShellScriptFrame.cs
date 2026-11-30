@@ -128,6 +128,9 @@ public struct ShellScriptFrameState
 /// </summary>
 public static class ShellScriptFrameCodec
 {
+    private const ShellScriptFrameFlags BranchFlags = ShellScriptFrameFlags.ConditionFalse |
+        ShellScriptFrameFlags.Skipping | ShellScriptFrameFlags.ElseSeen;
+
 #if COPPEROS_NATIVE_SHELL
     [StructLayout(LayoutKind.Sequential, Pack = 2, Size = (int)Size)]
     private struct FrameRecord
@@ -138,8 +141,7 @@ public static class ShellScriptFrameCodec
     }
 
     private static unsafe FrameRecord* GetRecord(APTR frame) => (FrameRecord*)frame.Raw;
-#endif
-
+#else
     private const int InputOffset = 16;
     private const int DirectoryOffset = 28;
     private const int CurrentLineOffset = 32;
@@ -162,10 +164,27 @@ public static class ShellScriptFrameCodec
     private const int ScriptKeyTemplateLengthOffset = 108;
     private const int PromptExpansionOffset = 112;
     private const int DeferredCommandOffset = 132;
+#endif
 
-    internal static ShellScriptFrameFlags ReadFlags<TMemory>(ref TMemory memory, APTR frame)
-        where TMemory : struct, IAmigaGuestMemory =>
-        (ShellScriptFrameFlags)memory.ReadUInt32(frame, FlagsOffset);
+    internal static unsafe ShellScriptFrameFlags ReadFlags<TMemory>(ref TMemory memory, APTR frame)
+        where TMemory : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        return GetRecord(frame)->State.Flags;
+#else
+        return (ShellScriptFrameFlags)memory.ReadUInt32(frame, FlagsOffset);
+#endif
+    }
+
+    private static unsafe void WriteFlags<TMemory>(ref TMemory memory, APTR frame,
+        ShellScriptFrameFlags flags) where TMemory : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.Flags = flags;
+#else
+        memory.WriteUInt32(frame, FlagsOffset, (uint)flags);
+#endif
+    }
 
     public const uint Magic = 0x5343_4652;
 	public const uint Version = 5;
@@ -301,8 +320,27 @@ public static class ShellScriptFrameCodec
         controlTopRaw = 0;
         if (!HasHeader(ref platform, frame))
             return false;
-        controlTopRaw = platform.ReadUInt32(frame, ControlTopOffset);
+        controlTopRaw = ReadControlTop(ref platform, frame).Raw;
         return true;
+    }
+
+    internal static bool TryReadValidatedControlTop<TPlatform>(ref TPlatform platform,
+        APTR frame, out APTR controlTop) where TPlatform : struct, IAmigaGuestMemory
+    {
+        controlTop = APTR.Null;
+        if (!ValidateFrame(ref platform, frame)) return false;
+        controlTop = ReadControlTop(ref platform, frame);
+        return true;
+    }
+
+    private static unsafe APTR ReadControlTop<TPlatform>(ref TPlatform platform, APTR frame)
+        where TPlatform : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        return GetRecord(frame)->State.ControlTop;
+#else
+        return APTR.FromPointer(platform.ReadUInt32(frame, ControlTopOffset));
+#endif
     }
 
     public static bool TryRecordResult<TPlatform>(
@@ -312,8 +350,28 @@ public static class ShellScriptFrameCodec
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (!ValidateFrame(ref platform, frame)) return false;
-        platform.WriteUInt32(frame, LastResultOffset, unchecked((uint)result));
+        WriteLastResult(ref platform, frame, result);
         return true;
+    }
+
+    private static unsafe void WriteLastResult<TPlatform>(ref TPlatform platform, APTR frame,
+        int result) where TPlatform : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.LastResult = result;
+#else
+        platform.WriteUInt32(frame, LastResultOffset, unchecked((uint)result));
+#endif
+    }
+
+    private static unsafe void WriteQuitResult<TPlatform>(ref TPlatform platform, APTR frame,
+        int result) where TPlatform : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.QuitResult = result;
+#else
+        platform.WriteUInt32(frame, QuitResultOffset, unchecked((uint)result));
+#endif
     }
 
     public static bool TryRecordCondition<TPlatform>(
@@ -327,17 +385,21 @@ public static class ShellScriptFrameCodec
             return false;
         const ShellScriptFrameFlags mask = ShellScriptFrameFlags.ConditionFalse | ShellScriptFrameFlags.Skipping;
         var flags = ReadFlags(ref platform, frame);
-        platform.WriteUInt32(frame, ConditionOffset, condition);
-        platform.WriteUInt32(frame, FlagsOffset, (uint)(conditionFalse != 0 ? flags | mask : flags & ~mask));
+        WriteCondition(ref platform, frame, condition);
+        WriteFlags(ref platform, frame, conditionFalse != 0 ? flags | mask : flags & ~mask);
         return true;
     }
 
     /// <summary>Refreshes the current process's borrowed directory lock.</summary>
-    public static bool TrySetCurrentDirectory<TPlatform>(ref TPlatform platform,
+    public static unsafe bool TrySetCurrentDirectory<TPlatform>(ref TPlatform platform,
         APTR frame, BPTR directory) where TPlatform : struct, IAmigaGuestMemory
     {
         if (!ValidateFrame(ref platform, frame)) return false;
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.CurrentDirectory = directory;
+#else
         platform.WriteUInt32(frame, DirectoryOffset, directory.Raw);
+#endif
         return true;
     }
 
@@ -350,8 +412,18 @@ public static class ShellScriptFrameCodec
     {
         if (condition == 0 || !ValidateFrame(ref platform, frame))
             return false;
-        platform.WriteUInt32(frame, ConditionOffset, condition);
+        WriteCondition(ref platform, frame, condition);
         return true;
+    }
+
+    private static unsafe void WriteCondition<TPlatform>(ref TPlatform platform, APTR frame,
+        uint condition) where TPlatform : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.Condition = condition;
+#else
+        platform.WriteUInt32(frame, ConditionOffset, condition);
+#endif
     }
 
     public static bool TryRecordControl<TPlatform>(
@@ -370,16 +442,35 @@ public static class ShellScriptFrameCodec
         if (action == ShellControlAction.Quit)
         {
             flags |= ShellScriptFrameFlags.QuitRequested;
-            platform.WriteUInt32(frame, QuitResultOffset, unchecked((uint)returnCode));
+            WriteQuitResult(ref platform, frame, returnCode);
         }
         if (action is ShellControlAction.EndCli or ShellControlAction.EndShell)
             flags |= ShellScriptFrameFlags.EndRequested;
-        platform.WriteUInt32(frame, ControlOffset, (uint)action);
-        platform.WriteUInt32(frame, FlagsOffset, (uint)flags);
+        WriteControl(ref platform, frame, (ShellScriptFrameControl)action);
+        WriteFlags(ref platform, frame, flags);
         return true;
     }
 
-    public static bool TrySetFailureLimit<TPlatform>(
+    private static unsafe void WriteControl<TPlatform>(ref TPlatform platform, APTR frame,
+        ShellScriptFrameControl control) where TPlatform : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.Control = control;
+#else
+        platform.WriteUInt32(frame, ControlOffset, (uint)control);
+#endif
+    }
+
+    internal static bool TryRecordElse<TPlatform>(ref TPlatform platform, APTR frame,
+        ShellScriptFrameFlags branch) where TPlatform : struct, IAmigaGuestMemory
+    {
+        if (!ValidateFrame(ref platform, frame)) return false;
+        WriteControl(ref platform, frame, ShellScriptFrameControl.Else);
+        ReplaceBranchFlags(ref platform, frame, branch);
+        return true;
+    }
+
+    public static unsafe bool TrySetFailureLimit<TPlatform>(
         ref TPlatform platform,
         APTR frame,
         uint failureLimit)
@@ -387,9 +478,12 @@ public static class ShellScriptFrameCodec
     {
         if (failureLimit == 0 || !ValidateFrame(ref platform, frame))
             return false;
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.FailureLimit = failureLimit;
+#else
         platform.WriteUInt32(frame, FailureLimitOffset, failureLimit);
-        platform.WriteUInt32(frame, FlagsOffset,
-            (uint)(ReadFlags(ref platform, frame) | ShellScriptFrameFlags.FailureLimitSet));
+#endif
+        WriteFlags(ref platform, frame, ReadFlags(ref platform, frame) | ShellScriptFrameFlags.FailureLimitSet);
         return true;
     }
 
@@ -401,27 +495,43 @@ public static class ShellScriptFrameCodec
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (!ValidateFrame(ref platform, frame)) return false;
+        WritePosition(ref platform, frame, line, offset);
+        return true;
+    }
+
+    private static unsafe void WritePosition<TPlatform>(ref TPlatform platform, APTR frame,
+        uint line, uint offset) where TPlatform : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        record->State.CurrentLine = line;
+        record->State.CurrentOffset = offset;
+#else
         platform.WriteUInt32(frame, CurrentLineOffset, line);
         platform.WriteUInt32(frame, CurrentOffsetField, offset);
-        return true;
+#endif
     }
 
     /// <summary>
     /// Switches a frame to a prebuilt Execute work-file reader. Buffered input
     /// records cannot be retargeted safely and must be released first.
     /// </summary>
-    public static bool TryReplaceInput<TPlatform>(
+    public static unsafe bool TryReplaceInput<TPlatform>(
         ref TPlatform platform,
         APTR frame,
         BPTR input)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        if (input.IsNull || !ValidateFrame(ref platform, frame) ||
-            platform.ReadUInt32(frame, InputStateOffset) != 0)
-            return false;
+        if (input.IsNull || !ValidateFrame(ref platform, frame)) return false;
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        if (record->State.InputState.IsNotNull) return false;
+        record->State.Input = input;
+#else
+        if (platform.ReadUInt32(frame, InputStateOffset) != 0) return false;
         platform.WriteUInt32(frame, InputOffset, input.Raw);
-        platform.WriteUInt32(frame, CurrentLineOffset, 1);
-        platform.WriteUInt32(frame, CurrentOffsetField, 0);
+#endif
+        WritePosition(ref platform, frame, 1, 0);
         return true;
     }
 
@@ -430,8 +540,8 @@ public static class ShellScriptFrameCodec
     {
         if (!ValidateFrame(ref platform, frame)) return false;
         var flags = ReadFlags(ref platform, frame);
-        platform.WriteUInt32(frame, FlagsOffset,
-            (uint)(interactive ? flags | ShellScriptFrameFlags.Interactive : flags & ~ShellScriptFrameFlags.Interactive));
+        WriteFlags(ref platform, frame,
+            interactive ? flags | ShellScriptFrameFlags.Interactive : flags & ~ShellScriptFrameFlags.Interactive);
         return true;
     }
 
@@ -442,7 +552,7 @@ public static class ShellScriptFrameCodec
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (!ValidateFrame(ref platform, frame)) return false;
-        platform.WriteUInt32(frame, ControlTopOffset, controlTop.Raw);
+        WriteControlTop(ref platform, frame, controlTop);
         return true;
     }
 
@@ -454,23 +564,37 @@ public static class ShellScriptFrameCodec
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (!HasHeader(ref platform, frame)) return false;
-        platform.WriteUInt32(frame, ControlTopOffset, controlTopRaw);
+        WriteControlTop(ref platform, frame, APTR.FromPointer(controlTopRaw));
         return true;
     }
 
-    public static bool TrySetInputState<TPlatform>(
+    private static unsafe void WriteControlTop<TPlatform>(ref TPlatform platform, APTR frame,
+        APTR controlTop) where TPlatform : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.ControlTop = controlTop;
+#else
+        platform.WriteUInt32(frame, ControlTopOffset, controlTop.Raw);
+#endif
+    }
+
+    public static unsafe bool TrySetInputState<TPlatform>(
         ref TPlatform platform,
         APTR frame,
         APTR inputState)
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (!ValidateFrame(ref platform, frame)) return false;
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.InputState = inputState;
+#else
         platform.WriteUInt32(frame, InputStateOffset, inputState.Raw);
+#endif
         return true;
     }
 
     /// <summary>Publishes the runner-owned template for one Execute .KEY line.</summary>
-    public static bool TrySetScriptKeyTemplate<TPlatform>(
+    public static unsafe bool TrySetScriptKeyTemplate<TPlatform>(
         ref TPlatform platform,
         APTR frame,
         APTR template,
@@ -483,8 +607,14 @@ public static class ShellScriptFrameCodec
             template.Raw > uint.MaxValue - templateLength ||
             !platform.IsMapped(template, templateLength + 1))
             return false;
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        record->State.ScriptKeyTemplate = template;
+        record->State.ScriptKeyTemplateLength = templateLength;
+#else
         platform.WriteUInt32(frame, ScriptKeyTemplateOffset, template.Raw);
         platform.WriteUInt32(frame, ScriptKeyTemplateLengthOffset, templateLength);
+#endif
         return true;
     }
 
@@ -502,30 +632,38 @@ public static class ShellScriptFrameCodec
 		return true;
 	}
 
-    public static bool TrySetLabelTop<TPlatform>(
+    public static unsafe bool TrySetLabelTop<TPlatform>(
         ref TPlatform platform,
         APTR frame,
         APTR labelTop)
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (!ValidateFrame(ref platform, frame)) return false;
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.LabelTop = labelTop;
+#else
         platform.WriteUInt32(frame, LabelTopOffset, labelTop.Raw);
+#endif
         return true;
     }
 
-    public static bool TrySetSignalState<TPlatform>(
+    public static unsafe bool TrySetSignalState<TPlatform>(
         ref TPlatform platform,
         APTR frame,
         APTR signalState)
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (!ValidateFrame(ref platform, frame)) return false;
+#if COPPEROS_NATIVE_SHELL
+        GetRecord(frame)->State.SignalState = signalState;
+#else
         platform.WriteUInt32(frame, SignalStateOffset, signalState.Raw);
+#endif
         return true;
     }
 
     /// <summary>Publishes or clears the external-command continuation.</summary>
-    public static bool TrySetPendingCommand<TPlatform>(
+    public static unsafe bool TrySetPendingCommand<TPlatform>(
         ref TPlatform platform,
         APTR frame,
         APTR continuation,
@@ -536,9 +674,16 @@ public static class ShellScriptFrameCodec
         if (continuation.IsNotNull && nextLine == 0)
             return false;
         if (!ValidateFrame(ref platform, frame)) return false;
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        record->State.PendingCommand = continuation;
+        record->State.PendingNextLine = continuation.IsNull ? 0 : nextLine;
+        record->State.PendingNextOffset = continuation.IsNull ? 0 : nextOffset;
+#else
         platform.WriteUInt32(frame, PendingCommandOffset, continuation.Raw);
         platform.WriteUInt32(frame, PendingNextLineOffset, continuation.IsNull ? 0 : nextLine);
         platform.WriteUInt32(frame, PendingNextOffsetField, continuation.IsNull ? 0 : nextOffset);
+#endif
         return true;
     }
 
@@ -567,7 +712,7 @@ public static class ShellScriptFrameCodec
             !ValidateFrame(ref platform, frame))
             return false;
         var flags = ReadFlags(ref platform, frame);
-        platform.WriteUInt32(frame, LastResultOffset, unchecked((uint)result));
+        WriteLastResult(ref platform, frame, result);
         if ((signal & ShellScriptSignalFlags.Terminated) != 0)
         {
             flags &= ~ShellScriptFrameFlags.Active;
@@ -577,13 +722,13 @@ public static class ShellScriptFrameCodec
                 ShellScriptSignalFlags.CtrlC)) != 0)
         {
             flags |= ShellScriptFrameFlags.QuitRequested;
-            platform.WriteUInt32(frame, QuitResultOffset, unchecked((uint)result));
+            WriteQuitResult(ref platform, frame, result);
         }
         else if ((signal & ShellScriptSignalFlags.CtrlD) != 0)
         {
             flags |= ShellScriptFrameFlags.EndRequested;
         }
-        platform.WriteUInt32(frame, FlagsOffset, (uint)flags);
+        WriteFlags(ref platform, frame, flags);
         return true;
     }
 
@@ -621,25 +766,45 @@ public static class ShellScriptFrameCodec
     private static void WriteBranchFlags<TPlatform>(ref TPlatform platform, APTR frame,
         uint conditionFalse, uint skipping, uint elseSeen) where TPlatform : struct, IAmigaGuestMemory
     {
-        var flags = ReadFlags(ref platform, frame);
-        var branchFlags = ShellScriptFrameFlags.ConditionFalse |
-            ShellScriptFrameFlags.Skipping | ShellScriptFrameFlags.ElseSeen;
-        flags &= ~branchFlags;
-        if (conditionFalse != 0) flags |= ShellScriptFrameFlags.ConditionFalse;
-        if (skipping != 0) flags |= ShellScriptFrameFlags.Skipping;
-        if (elseSeen != 0) flags |= ShellScriptFrameFlags.ElseSeen;
-        platform.WriteUInt32(frame, FlagsOffset, (uint)flags);
+        var branch = (ShellScriptFrameFlags)(conditionFalse * (uint)ShellScriptFrameFlags.ConditionFalse |
+            skipping * (uint)ShellScriptFrameFlags.Skipping | elseSeen * (uint)ShellScriptFrameFlags.ElseSeen);
+        ReplaceBranchFlags(ref platform, frame, branch);
     }
 
-    public static bool TryIncrementLabelCount<TPlatform>(
+    internal static bool TrySetControlBranch<TPlatform>(ref TPlatform platform, APTR frame,
+        APTR controlTop, ShellScriptFrameFlags branch, bool validateContinuations)
+        where TPlatform : struct, IAmigaGuestMemory
+    {
+        if (!(validateContinuations ? ValidateFrame(ref platform, frame) : HasHeader(ref platform, frame)))
+            return false;
+        WriteControlTop(ref platform, frame, controlTop);
+        ReplaceBranchFlags(ref platform, frame, branch);
+        return true;
+    }
+
+    private static void ReplaceBranchFlags<TPlatform>(ref TPlatform platform, APTR frame,
+        ShellScriptFrameFlags branch) where TPlatform : struct, IAmigaGuestMemory
+    {
+        var flags = ReadFlags(ref platform, frame);
+        WriteFlags(ref platform, frame, (flags & ~BranchFlags) | branch);
+    }
+
+    public static unsafe bool TryIncrementLabelCount<TPlatform>(
         ref TPlatform platform,
         APTR frame)
         where TPlatform : struct, IAmigaGuestMemory
     {
         if (!ValidateFrame(ref platform, frame)) return false;
+#if COPPEROS_NATIVE_SHELL
+        var record = GetRecord(frame);
+        var count = record->State.LabelCount;
+        if (count == uint.MaxValue) return false;
+        record->State.LabelCount = count + 1;
+#else
         var count = platform.ReadUInt32(frame, LabelCountOffset);
         if (count == uint.MaxValue) return false;
         platform.WriteUInt32(frame, LabelCountOffset, count + 1);
+#endif
         return true;
     }
 

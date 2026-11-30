@@ -33,8 +33,7 @@ public static class ShellScriptControlTransitions
         where TPlatform : struct, IShellPlatform
     {
         if (record.IsNull || conditionFalse > 1 ||
-            !ShellScriptFrameCodec.TryRead(ref platform, frame,
-                out var frameState) ||
+            !ShellScriptFrameCodec.TryReadValidatedControlTop(ref platform, frame, out var controlTop) ||
             Overlaps(record, ShellScriptControlCodec.Size,
                 frame, ShellScriptFrameCodec.Size))
             return false;
@@ -47,11 +46,11 @@ public static class ShellScriptControlTransitions
                 : ShellScriptBlockFlags.None;
         var effectiveSkipping = (flags &
             ShellScriptBlockFlags.Skipping) != 0;
-        if (frameState.ControlTop.IsNotNull)
+        if (controlTop.IsNotNull)
         {
             if (Overlaps(record, ShellScriptControlCodec.Size,
-                    frameState.ControlTop, ShellScriptControlCodec.Size) ||
-                !TryReadSkipping(ref platform, frameState.ControlTop.Raw,
+                    controlTop, ShellScriptControlCodec.Size) ||
+                !TryReadSkipping(ref platform, controlTop.Raw,
                     out var parentSkipping))
                 return false;
             effectiveSkipping |= parentSkipping != 0;
@@ -59,29 +58,15 @@ public static class ShellScriptControlTransitions
 
         ShellScriptBlockState block = new()
         {
-            Parent = frameState.ControlTop,
+            Parent = controlTop,
             Kind = kind,
             Flags = flags,
             StartLine = startLine,
             StartOffset = startOffset,
         };
-        if (!ShellScriptControlCodec.Initialize(
-                ref platform, record, in block) ||
-            !ShellScriptFrameCodec.TrySetControlTop(
-                ref platform, frame, record))
-            return false;
-
-        if (ShellScriptFrameCodec.TrySetBranchState(
-            ref platform,
-            frame,
-            (flags & ShellScriptBlockFlags.ConditionFalse) != 0 ? 1u : 0u,
-            effectiveSkipping ? 1u : 0u,
-            (flags & ShellScriptBlockFlags.ElseSeen) != 0 ? 1u : 0u))
-            return true;
-
-        ShellScriptFrameCodec.TrySetControlTop(
-            ref platform, frame, frameState.ControlTop);
-        return false;
+        return ShellScriptControlCodec.Initialize(ref platform, record, in block) &&
+            ShellScriptFrameCodec.TrySetControlBranch(ref platform, frame, record,
+                BranchFlags(flags, effectiveSkipping), validateContinuations: true);
     }
 
     public static bool TryElse<TPlatform>(
@@ -89,12 +74,12 @@ public static class ShellScriptControlTransitions
         APTR frame)
         where TPlatform : struct, IShellPlatform
     {
-        if (!ShellScriptFrameCodec.TryRead(ref platform, frame,
-                out var frameState) || frameState.ControlTop.IsNull ||
+        if (!ShellScriptFrameCodec.TryReadValidatedControlTop(ref platform, frame,
+                out var controlTop) || controlTop.IsNull ||
             !ShellScriptControlCodec.TryToggleElse(
-                ref platform, frameState.ControlTop) ||
+                ref platform, controlTop) ||
             !ShellScriptControlCodec.TryReadLink(
-                ref platform, frameState.ControlTop, out var blockParentRaw,
+                ref platform, controlTop, out var blockParentRaw,
                 out _, out var blockFlags))
             return false;
 
@@ -108,16 +93,8 @@ public static class ShellScriptControlTransitions
                 return false;
             effectiveSkipping |= parentSkipping != 0;
         }
-        return ShellScriptFrameCodec.TryRecordControl(
-                ref platform, frame, ShellControlAction.Else, 0) &&
-            ShellScriptFrameCodec.TrySetBranchState(
-                ref platform,
-                frame,
-                (blockFlags & ShellScriptBlockFlags.ConditionFalse) != 0
-                    ? 1u : 0u,
-                effectiveSkipping ? 1u : 0u,
-                (blockFlags & ShellScriptBlockFlags.ElseSeen) != 0
-                    ? 1u : 0u);
+        return ShellScriptFrameCodec.TryRecordElse(ref platform, frame,
+            BranchFlags(blockFlags, effectiveSkipping));
     }
 
     public static bool TryClose<TPlatform>(
@@ -136,34 +113,29 @@ public static class ShellScriptControlTransitions
             blockKind != expectedKind)
             return false;
 
-        uint conditionFalse = 0;
-        uint skipping = 0;
-        uint elseSeen = 0;
+        var branch = ShellScriptFrameFlags.None;
         if (blockParentRaw != 0)
         {
             if (!ShellScriptControlCodec.TryReadLinkRaw(
                     ref platform, blockParentRaw, out _, out _,
                     out var parentFlags))
                 return false;
-            conditionFalse = (parentFlags &
-                ShellScriptBlockFlags.ConditionFalse) != 0 ? 1u : 0u;
-            if (!TryReadSkipping(ref platform, blockParentRaw, out skipping))
+            if (!TryReadSkipping(ref platform, blockParentRaw, out var skipping))
                 return false;
-            elseSeen = (parentFlags & ShellScriptBlockFlags.ElseSeen) != 0
-                ? 1u : 0u;
+            branch = BranchFlags(parentFlags, skipping != 0);
         }
 
         closedRecord = APTR.FromPointer(controlTopRaw);
-        if (!ShellScriptFrameCodec.TrySetControlTopRaw(
-                ref platform, frame, blockParentRaw))
-            return false;
-        if (ShellScriptFrameCodec.TrySetBranchStateRaw(
-                ref platform, frame, conditionFalse, skipping, elseSeen))
-            return true;
+        return ShellScriptFrameCodec.TrySetControlBranch(ref platform, frame,
+            APTR.FromPointer(blockParentRaw), branch, validateContinuations: false);
+    }
 
-        ShellScriptFrameCodec.TrySetControlTopRaw(
-            ref platform, frame, controlTopRaw);
-        return false;
+    private static ShellScriptFrameFlags BranchFlags(ShellScriptBlockFlags flags, bool skipping)
+    {
+        var branch = skipping ? ShellScriptFrameFlags.Skipping : ShellScriptFrameFlags.None;
+        if ((flags & ShellScriptBlockFlags.ConditionFalse) != 0) branch |= ShellScriptFrameFlags.ConditionFalse;
+        if ((flags & ShellScriptBlockFlags.ElseSeen) != 0) branch |= ShellScriptFrameFlags.ElseSeen;
+        return branch;
     }
 
     // Each record stores its own branch decision. A true inner IF must not

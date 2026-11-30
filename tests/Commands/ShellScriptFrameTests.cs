@@ -281,6 +281,7 @@ public sealed class ShellScriptFrameTests
         Assert.False((afterElse.Flags & ShellScriptFrameFlags.ConditionFalse) != 0);
         Assert.False((afterElse.Flags & ShellScriptFrameFlags.Skipping) != 0);
         Assert.True((afterElse.Flags & ShellScriptFrameFlags.ElseSeen) != 0);
+        Assert.Equal(ShellScriptFrameControl.Else, afterElse.Control);
 
         Assert.True(ShellScriptControlTransitions.TryClose(
             ref platform, frame, ShellScriptBlockKind.If,
@@ -289,7 +290,7 @@ public sealed class ShellScriptFrameTests
         Assert.True(ShellScriptFrameCodec.TryRead(
             ref platform, frame, out var closed));
         Assert.Equal(APTR.Null, closed.ControlTop);
-        Assert.False((closed.Flags & ShellScriptFrameFlags.Skipping) != 0);
+        Assert.Equal(ShellScriptFrameFlags.Active, closed.Flags);
     }
 
     [Fact]
