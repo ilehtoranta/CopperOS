@@ -1,9 +1,26 @@
 using Amiga;
+using System.Runtime.InteropServices;
 
 namespace CopperOS.Shell;
 
 public static partial class ShellScriptEngine
 {
+    private const uint CommandExpansionHeaderSize = 4;
+
+#if COPPEROS_NATIVE_SHELL
+    // Both positions fit in the runner's 4096-byte line workspace. The
+    // template still starts immediately after this four-byte header.
+    [StructLayout(LayoutKind.Sequential, Pack = 2, Size = (int)CommandExpansionHeaderSize)]
+    private struct CommandExpansionHeader
+    {
+        public ushort Length;
+        public ushort CaptureStart;
+    }
+
+    private static unsafe CommandExpansionHeader* CommandExpansionAt(APTR address) =>
+        (CommandExpansionHeader*)address.Raw;
+#endif
+
     private static bool HasCommandSubstitution<TPlatform>(ref TPlatform platform,
         APTR text, uint length) where TPlatform : struct, IShellPlatform
     {
@@ -19,7 +36,7 @@ public static partial class ShellScriptEngine
         return false;
     }
 
-    private static bool StartCommandExpansion<TPlatform>(ref TPlatform platform,
+    private static unsafe bool StartCommandExpansion<TPlatform>(ref TPlatform platform,
         APTR frame, APTR cli, in ShellScriptStepWorkspace workspace, uint length,
         uint nextLine, uint nextOffset)
         where TPlatform : struct, IShellPlatform, IShellScriptPlatform
@@ -36,24 +53,14 @@ public static partial class ShellScriptEngine
             if (ch == (byte)'"' && inCommand == 0) quoted ^= 1;
             if (ch == (byte)';' && quoted == 0 && inCommand == 0) { length = i; break; }
         }
-        // The first word of this runner-owned buffer retains the start of the
-        // current capture, so trimming its newline cannot eat a literal prefix.
-        if (templateBuffer.IsNull || templateCapacity < 5 ||
-            length >= templateCapacity - 4 ||
+        // Check the whole template before publishing an expansion that can execute commands.
+        if (inCommand != 0 || templateBuffer.IsNull || templateCapacity <= CommandExpansionHeaderSize ||
+            length >= templateCapacity - CommandExpansionHeaderSize ||
             !platform.IsMapped(templateBuffer, templateCapacity))
             return false;
-        var templateText = APTR.FromPointer(templateBuffer.Raw + 4);
+        var templateText = APTR.FromPointer(templateBuffer.Raw + CommandExpansionHeaderSize);
         platform.Copy(workspace.Line, templateText, length);
         platform.WriteUInt8(templateText, (int)length, 0);
-        var template = new ShellScriptPromptTemplate { Text = templateText, Length = length };
-        var cursor = default(ShellScriptPromptCursor);
-        while (true)
-        {
-            if (!ShellScriptPromptParser.TryNextCommand(ref platform, in template, in cursor, out var segment))
-                return false;
-            if (segment.Kind == ShellScriptPromptSegmentKind.End) break;
-            cursor = segment.Next;
-        }
         var deferred = new ShellScriptDeferredCommandState
         {
             Kind = ShellScriptDeferredCommandKind.CommandExpansion,
@@ -69,7 +76,11 @@ public static partial class ShellScriptEngine
             !ShellScriptFrameCodec.TrySetPromptExpansion(ref platform, frame, in expansion))
             return false;
         platform.WriteUInt8(workspace.Line, 0, 0);
+#if COPPEROS_NATIVE_SHELL
+        *CommandExpansionAt(templateBuffer) = default;
+#else
         platform.WriteUInt32(templateBuffer, 0, 0);
+#endif
         return true;
     }
 
@@ -125,7 +136,7 @@ public static partial class ShellScriptEngine
                 }
                 else if (CommandBufferLength(ref platform, in workspace, out var length))
                 {
-                    platform.WriteUInt32(workspace.PromptTemplate, 0, length);
+                    RememberCaptureStart(ref platform, in workspace, length);
                     progress = ExecutePromptCommand(ref platform, frame, in state, in workspace,
                         in segment, ref expansion, out command, out result);
                 }
@@ -138,17 +149,50 @@ public static partial class ShellScriptEngine
         return status;
     }
 
-    private static bool CommandBufferLength<TPlatform>(ref TPlatform platform,
+    private static unsafe bool CommandBufferLength<TPlatform>(ref TPlatform platform,
         in ShellScriptStepWorkspace workspace, out uint length)
         where TPlatform : struct, IShellPlatform
     {
-        length = 0;
-        while (length < workspace.LineCapacity)
+#if COPPEROS_NATIVE_SHELL
+        length = CommandExpansionAt(workspace.PromptTemplate)->Length;
+#else
+        if (workspace.LineCapacity > (uint)ushort.MaxValue + 1)
         {
-            if (platform.ReadUInt8(workspace.Line, (int)length) == 0) return true;
-            length++;
+            length = 0;
+            while (length < workspace.LineCapacity && platform.ReadUInt8(workspace.Line, (int)length) != 0)
+                length++;
         }
-        return false;
+        else
+        {
+            length = platform.ReadUInt16(workspace.PromptTemplate, 0);
+        }
+#endif
+        return length < workspace.LineCapacity;
+    }
+
+    private static unsafe void RememberCaptureStart<TPlatform>(ref TPlatform platform,
+        in ShellScriptStepWorkspace workspace, uint length) where TPlatform : struct, IShellPlatform
+    {
+#if COPPEROS_NATIVE_SHELL
+        CommandExpansionAt(workspace.PromptTemplate)->CaptureStart = (ushort)length;
+#else
+        if (workspace.LineCapacity > (uint)ushort.MaxValue + 1)
+            platform.WriteUInt32(workspace.PromptTemplate, 0, length);
+        else
+            platform.WriteUInt16(workspace.PromptTemplate, 2, (ushort)length);
+#endif
+    }
+
+    private static unsafe void FinishCommandText<TPlatform>(ref TPlatform platform,
+        in ShellScriptStepWorkspace workspace, uint length) where TPlatform : struct, IShellPlatform
+    {
+        platform.WriteUInt8(workspace.Line, (int)length, 0);
+#if COPPEROS_NATIVE_SHELL
+        CommandExpansionAt(workspace.PromptTemplate)->Length = (ushort)length;
+#else
+        if (workspace.LineCapacity <= (uint)ushort.MaxValue + 1)
+            platform.WriteUInt16(workspace.PromptTemplate, 0, (ushort)length);
+#endif
     }
 
     private static bool AppendCommandCapture<TPlatform>(ref TPlatform platform,
@@ -165,19 +209,26 @@ public static partial class ShellScriptEngine
         for (uint i = 0; i < count; i++)
         {
             var ch = platform.ReadUInt8(text, (int)i);
+            if (ch == 0) break;
             if (capture != 0 && (ch == 10 || ch == 13)) ch = (byte)' ';
-            platform.WriteUInt8(workspace.Line, (int)(length + i), ch);
+            platform.WriteUInt8(workspace.Line, (int)length++, ch);
         }
-        platform.WriteUInt8(workspace.Line, (int)(length + count), 0);
+        FinishCommandText(ref platform, in workspace, length);
         return true;
     }
 
-    private static bool TrimCommandCapture<TPlatform>(ref TPlatform platform,
+    private static unsafe bool TrimCommandCapture<TPlatform>(ref TPlatform platform,
         in ShellScriptStepWorkspace workspace)
         where TPlatform : struct, IShellPlatform
     {
         if (!CommandBufferLength(ref platform, in workspace, out var length)) return false;
-        var start = platform.ReadUInt32(workspace.PromptTemplate, 0);
+#if COPPEROS_NATIVE_SHELL
+        var start = CommandExpansionAt(workspace.PromptTemplate)->CaptureStart;
+#else
+        var start = workspace.LineCapacity > (uint)ushort.MaxValue + 1
+            ? platform.ReadUInt32(workspace.PromptTemplate, 0)
+            : platform.ReadUInt16(workspace.PromptTemplate, 2);
+#endif
         if (start > length) return false;
         while (length > start)
         {
@@ -185,7 +236,7 @@ public static partial class ShellScriptEngine
             if (ch != (byte)' ' && ch != (byte)'\t') break;
             length--;
         }
-        platform.WriteUInt8(workspace.Line, (int)length, 0);
+        FinishCommandText(ref platform, in workspace, length);
         return true;
     }
 }

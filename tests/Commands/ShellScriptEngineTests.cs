@@ -672,6 +672,42 @@ public sealed class ShellScriptEngineTests
     }
 
     [Fact]
+    public void Command_substitution_continues_at_an_embedded_nul_on_the_next_capture_read()
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        platform.Store.ScriptText = "Echo \"left  `external`right\"\n";
+        platform.Store.ScriptExternalPending = true;
+        var frame = InitializeFrame(ref platform);
+        var workspace = CreatePromptWorkspace();
+
+        Assert.Equal(ShellScriptStepStatus.Waiting,
+            ShellScriptEngine.Run(ref platform, frame, in workspace, 16).Status);
+        var capture = platform.Store.PromptCapture;
+        capture.AddRange("alpha\0"u8.ToArray());
+        while (capture.Count < workspace.CommandWorkspace.TokenCapacity)
+            capture.Add((byte)'X');
+        capture.AddRange("omega\n"u8.ToArray());
+        platform.Store.ContinuationObservedState = ShellProcessContinuationState.Completed;
+
+        Assert.Equal(ShellScriptStepStatus.EndOfFile,
+            ShellScriptEngine.Run(ref platform, frame, in workspace, 32).Status);
+        Assert.Equal("left  alphaomegaright\n", platform.Store.OutputText);
+    }
+
+    [Fact]
+    public void Unmatched_backtick_prevents_an_earlier_substitution_from_running()
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        platform.Store.ScriptText = "Echo `external` `unterminated\n";
+        var frame = InitializeFrame(ref platform);
+        var workspace = CreatePromptWorkspace();
+
+        Assert.Equal(ShellScriptStepStatus.PlatformFailure,
+            ShellScriptEngine.Run(ref platform, frame, in workspace, 16).Status);
+        Assert.Equal(0, platform.Store.ScriptExecuteCount);
+    }
+
+    [Fact]
     public void Failed_command_capture_cannot_return_a_successful_script_result()
     {
         EchoCommandTests.TestShellPlatform platform = new();
