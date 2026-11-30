@@ -1,5 +1,7 @@
 using Amiga;
+using CopperSharp.Sdk.Amiga;
 using CopperStart.Dos;
+using System.Runtime.InteropServices;
 
 namespace CopperOS.Shell.Dos;
 
@@ -8,10 +10,29 @@ internal static class PublicShellImageLease
 {
     // The package gate branches over this fixed header. Its digest covers the
     // complete pre-packaging HUNK, including relocation records.
-    private const uint HeaderBytes = 44;
+    private const uint DigestBytes = 32;
     private const uint HeaderBranch = 0x6000002a;
     private const uint HeaderMagic = 0x43534846;
     private const uint HeaderVersion = 1;
+
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private unsafe struct PackageHeader
+    {
+        public uint Branch;
+        public uint Magic;
+        public uint Version;
+        public fixed byte Digest[(int)DigestBytes];
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private struct ProcessShellSegments
+    {
+        public uint Count;
+        public BPTR FirstResident;
+        public BPTR SecondResident;
+        public BPTR Startup;
+        public BPTR Shell;
+    }
 
     /// <summary>
     /// Returns a null image for a permanent Shell, or a matching LoadSeg image
@@ -22,9 +43,9 @@ internal static class PublicShellImageLease
         APTR task, APTR entry, out BPTR image)
     {
         image = BPTR.Null;
-        if (PublicShellBackgroundCore.IsPermanentShell(ref memory, dos, entry)) return true;
+        if (IsPermanentShell(ref memory, dos, entry)) return true;
         var running = RunningImage(ref memory, task, entry);
-        if (!HasHeader(ref memory, running))
+        if (DigestAddress(ref memory, running).IsNull)
         {
             PublicShellFileServices.SetError(dos, DOS.Error.InvalidResidentLibrary);
             return false;
@@ -50,53 +71,86 @@ internal static class PublicShellImageLease
         PublicShellFileServices.SetError(dos, (DOS.Error)error);
     }
 
-    private static BPTR RunningImage(ref CopperSharpNativeDosPlatform memory,
+    private static unsafe BPTR RunningImage(ref CopperSharpNativeDosPlatform memory,
         APTR task, APTR entry)
     {
         if (!DosProcessCodec.IsMapped(ref memory, task) || entry.IsNull) return BPTR.Null;
-        var array = DosProcessCodec.ReadSegmentList(ref memory, task).Address;
-        if (array.IsNull || !memory.IsMapped(array, 20)) return BPTR.Null;
+        var array = ((Process*)task.Raw)->SegmentList.Address;
+        if (array.IsNull || !memory.IsMapped(array, (uint)sizeof(ProcessShellSegments))) return BPTR.Null;
         // Shells place their segment in slot 4; a directly started Shell may
         // still have it in slot 3. Both are documented Process segment slots.
-        for (var offset = 16; offset >= 12; offset -= 4)
-        {
-            var first = BPTR.FromRaw(memory.ReadUInt32(array, offset));
-            var segment = first;
-            while (segment.IsNotNull)
-            {
-                var address = segment.Address;
-                if (address.Raw < 4 || address.Raw > uint.MaxValue - 4 ||
-                    !memory.IsMapped(APTR.FromPointer(address.Raw - 4), 8)) break;
-                var allocation = address.Raw - 4;
-                var bytes = memory.ReadUInt32(APTR.FromPointer(allocation));
-                if (bytes < 8 || allocation > uint.MaxValue - bytes) break;
-                if (entry.Raw >= address.Raw + 4 && entry.Raw < allocation + bytes) return first;
-                segment = BPTR.FromRaw(memory.ReadUInt32(address));
-            }
-        }
-        return BPTR.Null;
+        var slots = (ProcessShellSegments*)array.Raw;
+        var first = slots->Shell;
+        if (ContainsEntry(ref memory, first, entry, true)) return first;
+        first = slots->Startup;
+        return ContainsEntry(ref memory, first, entry, true) ? first : BPTR.Null;
     }
 
-    private static bool HasHeader(ref CopperSharpNativeDosPlatform memory, BPTR image)
+    internal static bool IsPermanentShell(ref CopperSharpNativeDosPlatform memory, APTR dos, APTR entry)
     {
-        var segment = image.Address;
-        if (segment.IsNull || segment.Raw < 4 || segment.Raw > uint.MaxValue - HeaderBytes - 4 ||
-            !memory.IsMapped(APTR.FromPointer(segment.Raw - 4), HeaderBytes + 8)) return false;
-        var bytes = memory.ReadUInt32(APTR.FromPointer(segment.Raw - 4));
-        if (bytes < HeaderBytes + 8) return false;
-        var code = APTR.FromPointer(segment.Raw + 4);
-        return memory.ReadUInt32(code, 0) == HeaderBranch &&
-            memory.ReadUInt32(code, 4) == HeaderMagic &&
-            memory.ReadUInt32(code, 8) == HeaderVersion;
+        global::Amiga.Exec.Forbid();
+        var found = ContainsPermanentImage(ref memory, dos, entry, Text("Shell")) ||
+            ContainsPermanentImage(ref memory, dos, entry, Text("CopperOS-Shell-Image"));
+        global::Amiga.Exec.Permit();
+        return found;
+    }
+
+    private static unsafe bool ContainsPermanentImage(ref CopperSharpNativeDosPlatform memory,
+        APTR dos, APTR entry, APTR name)
+    {
+        var resident = APTR.Null;
+        while ((resident = PublicShellResidentVectors.FindSegment(dos, name, resident, 1)).IsNotNull)
+        {
+            var segment = (Segment*)resident.Raw;
+            if (DosSegmentCodec.IsMapped(ref memory, resident) && segment->UseCount == -1 &&
+                ContainsEntry(ref memory, segment->SegmentList, entry, false)) return true;
+        }
+        return false;
+    }
+
+    private static unsafe bool ContainsEntry(ref CopperSharpNativeDosPlatform memory,
+        BPTR first, APTR entry, bool requireAllocationSize)
+    {
+        var segment = first;
+        while (segment.IsNotNull)
+        {
+            var address = segment.Address.Raw;
+            if (address < 4 || address > uint.MaxValue - 4 ||
+                !memory.IsMapped(APTR.FromPointer(address - 4), DosHunkSegmentHeader.Size)) return false;
+            var allocation = address - 4;
+            var header = (DosHunkSegmentHeader*)allocation;
+            var bytes = header->AllocationSize;
+            var hasExtent = bytes >= DosHunkSegmentHeader.Size && allocation <= uint.MaxValue - bytes;
+            if (hasExtent && entry.Raw >= address + 4 && entry.Raw < allocation + bytes) return true;
+            if (requireAllocationSize && !hasExtent) return false;
+            segment = header->Next;
+        }
+        return false;
+    }
+
+    private static unsafe APTR DigestAddress(ref CopperSharpNativeDosPlatform memory, BPTR image)
+    {
+        var segment = image.Address.Raw;
+        var headerBytes = (uint)sizeof(PackageHeader);
+        var total = headerBytes + DosHunkSegmentHeader.Size;
+        if (segment < 4 || segment > uint.MaxValue - headerBytes - 4 ||
+            !memory.IsMapped(APTR.FromPointer(segment - 4), total)) return APTR.Null;
+        var hunk = (DosHunkSegmentHeader*)(segment - 4);
+        if (hunk->AllocationSize < total) return APTR.Null;
+        var code = (PackageHeader*)(segment + 4);
+        if (code->Branch != HeaderBranch || code->Magic != HeaderMagic || code->Version != HeaderVersion)
+            return APTR.Null;
+        return APTR.FromPointer((uint)code->Digest);
     }
 
     private static bool SameHeader(ref CopperSharpNativeDosPlatform memory, BPTR first, BPTR second)
     {
-        if (!HasHeader(ref memory, first) || !HasHeader(ref memory, second)) return false;
-        var a = APTR.FromPointer(first.Address.Raw + 4);
-        var b = APTR.FromPointer(second.Address.Raw + 4);
-        for (var offset = 12; offset < (int)HeaderBytes; offset += 4)
-            if (memory.ReadUInt32(a, offset) != memory.ReadUInt32(b, offset)) return false;
+        var a = DigestAddress(ref memory, first);
+        if (a.IsNull) return false;
+        var b = DigestAddress(ref memory, second);
+        if (b.IsNull) return false;
+        for (var offset = 0; offset < (int)DigestBytes; offset += 4)
+            if (APTR.ReadUInt32(a, offset) != APTR.ReadUInt32(b, offset)) return false;
         return true;
     }
 

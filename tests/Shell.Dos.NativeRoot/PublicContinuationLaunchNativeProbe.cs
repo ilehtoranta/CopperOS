@@ -18,7 +18,7 @@ public static class PublicContinuationLaunchNativeProbe
         if (dos.IsNull) return 20;
         var memory = new CopperSharpNativeDosPlatform();
         var entry = APTR.ExportAddress("copperos.shell.background");
-        if (PublicShellBackgroundCore.IsPermanentShell(ref memory, dos, entry))
+        if (PublicShellImageLease.IsPermanentShell(ref memory, dos, entry))
         {
             var result = Exercise(dos);
             global::Amiga.Exec.CloseLibrary(dos);

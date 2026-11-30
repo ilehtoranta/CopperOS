@@ -358,42 +358,6 @@ internal static class PublicShellBackgroundCore
         return unchecked((uint)result);
     }
 
-    internal static bool IsPermanentShell(ref CopperSharpNativeDosPlatform memory,
-        APTR dos, APTR entry)
-    {
-        var found = false;
-        global::Amiga.Exec.Forbid();
-        found = ContainsPermanentImage(ref memory, dos, entry, Text("Shell")) ||
-            ContainsPermanentImage(ref memory, dos, entry, Text("CopperOS-Shell-Image"));
-        global::Amiga.Exec.Permit();
-        return found;
-    }
-
-    private static bool ContainsPermanentImage(ref CopperSharpNativeDosPlatform memory,
-        APTR dos, APTR entry, APTR name)
-    {
-        var resident = APTR.Null;
-        while ((resident = PublicShellResidentVectors.FindSegment(dos, name, resident, 1)).IsNotNull)
-        {
-            if (!DosSegmentCodec.IsMapped(ref memory, resident) ||
-                DosSegmentCodec.ReadUseCount(ref memory, resident) != -1) continue;
-            var segment = DosSegmentCodec.ReadSegmentList(ref memory, resident);
-            while (segment.IsNotNull)
-            {
-                var address = segment.Address;
-                if (address.Raw < 4 || address.Raw > uint.MaxValue - 4 ||
-                    !memory.IsMapped(APTR.FromPointer(address.Raw - 4), 8)) break;
-                var allocation = address.Raw - 4;
-                var size = memory.ReadUInt32(APTR.FromPointer(allocation));
-                var found = size >= 8 && allocation <= uint.MaxValue - size &&
-                    entry.Raw >= address.Raw + 4 && entry.Raw < allocation + size;
-                if (found) return true;
-                segment = BPTR.FromRaw(APTR.ReadUInt32(address, 0));
-            }
-        }
-        return false;
-    }
-
     private static void WriteNotice(APTR dos, BPTR output, APTR buffer, uint number)
     {
         APTR.WriteUInt8(buffer, 0, (byte)'[');
