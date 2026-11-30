@@ -133,25 +133,38 @@ internal static class PublicShellVariableServices
             return true;
         }
         if (!DosLocalVarCodec.IsMapped(ref platform, entry)) return Fail(dos, DOS.Error.ObjectWrongType);
+#if COPPEROS_PACKAGED_SDK
         var variable = DosLocalVarCodec.Read(ref platform, entry);
-        if (variable.Length > int.MaxValue || (variable.Length != 0 &&
-            (variable.Value.IsNull || variable.Value.Raw > uint.MaxValue - variable.Length ||
-             !platform.IsMapped(variable.Value, variable.Length)))) return Fail(dos, DOS.Error.ObjectWrongType);
+        var value = variable.Value;
+        var length = variable.Length;
+#else
+        var value = DosLocalVarCodec.ReadValue(ref platform, entry);
+        var length = DosLocalVarCodec.ReadLength(ref platform, entry);
+#endif
+        if (length > int.MaxValue || (length != 0 &&
+            (value.IsNull || value.Raw > uint.MaxValue - length ||
+             !platform.IsMapped(value, length)))) return Fail(dos, DOS.Error.ObjectWrongType);
         var remainder = tokenLength;
         while (remainder < sourceLength && IsSpace(platform.ReadUInt8(source, (int)remainder))) remainder++;
         var tail = APTR.FromPointer(source.Raw + remainder);
         var tailLength = sourceLength - remainder;
         var cursor = 0u;
         var substituted = false;
-        for (var position = 0u; position < variable.Length;)
+        for (var position = 0u; position < length;)
         {
-            var ch = platform.ReadUInt8(variable.Value, (int)position);
-            var count = ch == (byte)'*' && position + 1 < variable.Length ? 2u : 1u;
+            var ch = platform.ReadUInt8(value, (int)position);
+            if (ch == (byte)'*' && position + 1 < length)
+            {
+                if (!Append(ref platform, dos, APTR.FromPointer(value.Raw + position), 2,
+                    destination, capacity, ref cursor)) return false;
+                position += 2;
+                continue;
+            }
             if (ch == (byte)'[')
             {
                 var end = position + 1;
-                while (end < variable.Length && IsSpace(platform.ReadUInt8(variable.Value, (int)end))) end++;
-                if (end < variable.Length && platform.ReadUInt8(variable.Value, (int)end) == (byte)']')
+                while (end < length && IsSpace(platform.ReadUInt8(value, (int)end))) end++;
+                if (end < length && platform.ReadUInt8(value, (int)end) == (byte)']')
                 {
                     if (!Append(ref platform, dos, tail, tailLength, destination, capacity, ref cursor)) return false;
                     substituted = true;
@@ -159,9 +172,9 @@ internal static class PublicShellVariableServices
                     continue;
                 }
             }
-            if (!Append(ref platform, dos, APTR.FromPointer(variable.Value.Raw + position), count,
-                destination, capacity, ref cursor)) return false;
-            position += count;
+            if (cursor + 1 >= capacity) return Fail(dos, DOS.Error.BufferOverflow);
+            platform.WriteUInt8(destination, (int)cursor++, ch);
+            position++;
         }
         if (!substituted && tailLength != 0)
         {
