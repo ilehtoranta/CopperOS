@@ -524,6 +524,14 @@ public sealed class ShellGuestMemoryParserTests
         Assert.True(ShellProcessState.TrySetCommandFile(ref memory, cli, source, 3, out var nameOwned));
         Assert.True(nameOwned);
         Assert.Equal((byte)'N', memory.ReadUInt8(ownedName, 1));
+        Assert.True(ShellProcessState.TrySetCommandFile(ref memory, cli, ownedName, 4, out _));
+        Assert.Equal(4, memory.ReadUInt8(ownedName));
+        Assert.Equal(3, memory.ReadUInt8(ownedName, 1));
+        Assert.Equal((byte)'N', memory.ReadUInt8(ownedName, 2));
+        Assert.True(ShellProcessState.TrySetCommandFile(ref memory, cli, APTR.FromPointer(ownedName.Raw + 2), 3, out _));
+        Assert.Equal(3, memory.ReadUInt8(ownedName));
+        Assert.Equal((byte)'N', memory.ReadUInt8(ownedName, 1));
+        Assert.Equal((byte)'W', memory.ReadUInt8(ownedName, 3));
         Assert.False(ShellProcessState.TrySetCommandFile(ref memory, cli, source, 256, out _));
         Assert.False(ShellProcessState.TryInstall(ref memory, cli, out _, out var failure));
         Assert.Equal(ShellProcessStateFailure.AlreadyInstalled, failure);
@@ -604,6 +612,31 @@ public sealed class ShellGuestMemoryParserTests
         Assert.True(ShellProcessState.TrySetContinuationHead(ref memory, cli, APTR.Null));
         Assert.True(ShellProcessState.TryRemove(ref memory, cli, state));
         Assert.Contains((state.Raw, ShellProcessState.Size), memory.State.ReleasedMemory);
+    }
+
+    [Fact]
+    public void Shell_process_state_rejects_a_truncated_lease_and_continuation_tail()
+    {
+        const uint headerBytes = 32;
+        var memory = new PathMemory();
+        var task = new APTR(512);
+        var cli = new APTR(1024);
+        memory.State.CurrentTask = task;
+        DosProcessCodec.WriteCommandLineInterface(ref memory, task, BPTR.FromAddress(cli));
+        Assert.True(ShellProcessState.TryInstall(ref memory, cli, out var state));
+
+        var truncated = new APTR((uint)memory.Memory.Bytes.Length - headerBytes);
+        memory.Copy(state, truncated, headerBytes);
+        DosProcessCodec.WriteShellPrivate(ref memory, task, truncated.Raw);
+
+        Assert.True(ShellProcessState.TryFind(ref memory, cli, out var found));
+        Assert.Equal(truncated, found);
+        Assert.False(ShellProcessState.TryGetStreamLeases(ref memory, cli, out _));
+        Assert.False(ShellProcessState.TrySetStreamLeases(ref memory, cli, truncated, default));
+        Assert.False(ShellProcessState.TryGetContinuationHead(ref memory, cli, out _, out _));
+        Assert.False(ShellProcessState.TrySetContinuationHead(ref memory, cli, new APTR(2048)));
+        Assert.False(ShellProcessState.TryRemove(ref memory, cli, truncated));
+        Assert.Equal(truncated.Raw, DosProcessCodec.ReadShellPrivate(ref memory, task));
     }
 
     [Fact]

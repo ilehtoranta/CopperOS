@@ -1,4 +1,5 @@
 using Amiga;
+using System.Runtime.InteropServices;
 
 namespace CopperOS.Shell;
 
@@ -24,6 +25,17 @@ public static class ShellRunnerBinding
     internal const uint Magic = 0x53524244; // SRBD
     internal const uint Version = 1;
 
+#if COPPEROS_NATIVE_SHELL
+    [StructLayout(LayoutKind.Sequential, Pack = 2, Size = (int)Size)]
+    private struct BindingRecord
+    {
+        public ShellOwnerHeader Header;
+        public APTR Frame;
+        public APTR Runner;
+        public APTR Previous;
+    }
+#endif
+
     internal static bool TryReadOwner<TPlatform>(ref TPlatform platform, APTR cli,
         out APTR process, out APTR head) where TPlatform : struct, IShellRunnerBindingPlatform
     {
@@ -36,22 +48,42 @@ public static class ShellRunnerBinding
     }
 
     /// <summary>Finds the runner belonging to this process and CLI, if any.</summary>
-    public static bool TryFind<TPlatform>(ref TPlatform platform, APTR cli,
+    public static unsafe bool TryFind<TPlatform>(ref TPlatform platform, APTR cli,
         out APTR binding, out APTR frame, out APTR runner)
         where TPlatform : struct, IShellRunnerBindingPlatform
     {
         binding = APTR.Null; frame = APTR.Null; runner = APTR.Null;
         if (!TryReadOwner(ref platform, cli, out var process, out var candidate)) return false;
         if (candidate.IsNull || (candidate.Raw & 3) != 0 ||
-            candidate.Raw > uint.MaxValue - Size || !platform.IsRunnerBindingMemory(candidate, Size) ||
-            platform.ReadUInt32(candidate, 0) != Magic) return true;
-        if (platform.ReadUInt32(candidate, 4) != Version ||
-            platform.ReadUInt32(candidate, 8) != process.Raw ||
-            platform.ReadUInt32(candidate, 12) != cli.Raw ||
-            platform.ReadUInt32(candidate, 16) == 0) return false;
-        binding = candidate;
+            !ShellOwnerRecord.IsMapped(ref platform, candidate, Size) ||
+            ShellOwnerRecord.ReadTag(ref platform, candidate) != Magic) return true;
+        if (!ShellOwnerRecord.Matches(ref platform, candidate, Version, process, cli)) return false;
+#if COPPEROS_NATIVE_SHELL
+        var record = (BindingRecord*)candidate.Raw;
+        if (record->Frame.IsNull) return false;
+        frame = record->Frame;
+        runner = record->Runner;
+#else
+        if (platform.ReadUInt32(candidate, 16) == 0) return false;
         frame = APTR.FromPointer(platform.ReadUInt32(candidate, 16));
         runner = APTR.FromPointer(platform.ReadUInt32(candidate, 20));
+#endif
+        binding = candidate;
+        return true;
+    }
+
+    internal static unsafe bool TryReadPrevious<TPlatform>(ref TPlatform platform, APTR binding,
+        out APTR previous) where TPlatform : struct, IShellRunnerBindingPlatform
+    {
+        previous = APTR.Null;
+#if COPPEROS_NATIVE_SHELL
+        var record = (BindingRecord*)binding.Raw;
+        if (record->Frame.IsNull) return false;
+        previous = record->Previous;
+#else
+        if (platform.ReadUInt32(binding, 16) == 0) return false;
+        previous = APTR.FromPointer(platform.ReadUInt32(binding, 24));
+#endif
         return true;
     }
 
@@ -85,7 +117,7 @@ public static class ShellRunnerBinding
         return Publish(ref platform, cli, frame, APTR.Null, out failure);
     }
 
-    private static bool Publish<TPlatform>(ref TPlatform platform, APTR cli,
+    private static unsafe bool Publish<TPlatform>(ref TPlatform platform, APTR cli,
         APTR frame, APTR runner, out ShellRunnerBindingFailure failure)
         where TPlatform : struct, IShellRunnerBindingPlatform
     {
@@ -93,20 +125,23 @@ public static class ShellRunnerBinding
         var process = platform.CurrentRunnerProcess();
         var previous = DosProcessCodec.ReadShellPrivate(ref platform, process);
         var binding = platform.AllocateRunnerMemory(Size);
-        if (binding.IsNull || (binding.Raw & 3) != 0 || binding.Raw > uint.MaxValue - Size ||
-            !platform.IsRunnerBindingMemory(binding, Size))
+        if (binding.IsNull || (binding.Raw & 3) != 0 || !ShellOwnerRecord.IsMapped(ref platform, binding, Size))
         {
             if (binding.IsNotNull) platform.FreeRunnerMemory(binding, Size);
             failure = ShellRunnerBindingFailure.NoMemory;
             return false;
         }
-        platform.WriteUInt32(binding, 0, Magic);
-        platform.WriteUInt32(binding, 4, Version);
-        platform.WriteUInt32(binding, 8, process.Raw);
-        platform.WriteUInt32(binding, 12, cli.Raw);
+        ShellOwnerRecord.Initialize(ref platform, binding, Magic, Version, process, cli);
+#if COPPEROS_NATIVE_SHELL
+        var record = (BindingRecord*)binding.Raw;
+        record->Frame = frame;
+        record->Runner = runner;
+        record->Previous = APTR.FromPointer(previous);
+#else
         platform.WriteUInt32(binding, 16, frame.Raw);
         platform.WriteUInt32(binding, 20, runner.Raw);
         platform.WriteUInt32(binding, 24, previous);
+#endif
         DosProcessCodec.WriteShellPrivate(ref platform, process, binding.Raw);
         failure = ShellRunnerBindingFailure.None;
         return true;
@@ -130,13 +165,17 @@ public static class ShellRunnerBinding
         return Remove(ref platform, binding);
     }
 
-    private static bool Remove<TPlatform>(ref TPlatform platform, APTR binding)
+    private static unsafe bool Remove<TPlatform>(ref TPlatform platform, APTR binding)
         where TPlatform : struct, IShellRunnerBindingPlatform
     {
         var process = platform.CurrentRunnerProcess();
+#if COPPEROS_NATIVE_SHELL
+        var previous = ((BindingRecord*)binding.Raw)->Previous.Raw;
+#else
         var previous = platform.ReadUInt32(binding, 24);
+#endif
         DosProcessCodec.WriteShellPrivate(ref platform, process, previous);
-        platform.WriteUInt32(binding, 0, 0);
+        ShellOwnerRecord.Invalidate(ref platform, binding);
         platform.FreeRunnerMemory(binding, Size);
         return true;
     }
