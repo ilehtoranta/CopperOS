@@ -64,20 +64,23 @@ internal static class DosShellNativeChildCore
 		return result;
 	}
 
-	private static uint RunWithProcessState(ref CopperSharpNativeDosPlatform dos,
+	private static unsafe uint RunWithProcessState(ref CopperSharpNativeDosPlatform dos,
 		ref DosShellNativePlatform shell, APTR task, APTR cli,
 		bool initializedInput, bool resumeStandardInput)
 	{
 		var arguments = initializedInput ? APTR.Null : DosProcessCodec.ReadArguments(ref dos, task);
-		var startupCli = DosCommandLineInterfaceCodec.Read(ref dos, cli);
+		var commandLine = (CommandLineInterface*)cli.Raw;
+		var standardInput = commandLine->StandardInput;
+		var startupInput = commandLine->CurrentInput;
+		var standardOutput = commandLine->StandardOutput;
 		var resumeReader = initializedInput && resumeStandardInput &&
-			startupCli.StandardInput.IsNotNull &&
-			startupCli.CurrentInput != startupCli.StandardInput;
-		var interactiveStartup = arguments.IsNull && startupCli.Interactive != 0 &&
-			startupCli.CurrentInput == startupCli.StandardInput && startupCli.StandardInput.IsNotNull;
+			standardInput.IsNotNull &&
+			startupInput != standardInput;
+		var interactiveStartup = arguments.IsNull && commandLine->Interactive != 0 &&
+			startupInput == standardInput && standardInput.IsNotNull;
 		if (resumeReader) interactiveStartup = true;
 		var commandFile = initializedInput ? APTR.Null :
-			DosCommandLineInterfaceCodec.Read(ref dos, cli).CommandFile.Address;
+			commandLine->CommandFile.Address;
 		var path = APTR.Null;
 		var pathLength = 0u;
 		ShellScriptExecutionStatus status;
@@ -148,20 +151,7 @@ internal static class DosShellNativeChildCore
 					APTR.Null, 0, out result);
 			}
 		}
-		while (status == ShellScriptExecutionStatus.Pending)
-		{
-			if (!shell.TryPrepareScriptWait(cli) ||
-				!shell.TryParkScriptWait(cli, uint.MaxValue) ||
-				!shell.TryPollScriptExecution(cli, out status, out result))
-			{
-				_ = shell.AbortScriptExecution(cli);
-				result = (int)ShellCommandResult.Error;
-				status = ShellScriptExecutionStatus.Failed;
-				break;
-			}
-		}
-		if (status == ShellScriptExecutionStatus.Pending)
-			result = (int)ShellCommandResult.Error;
+		status = FinishPendingScript(ref shell, cli, status, ref result);
 		if (resumeReader && status == ShellScriptExecutionStatus.Completed)
 		{
 			if (!ShellProcessState.TryEndRequested(ref shell, cli, out var endRequested))
@@ -179,28 +169,17 @@ internal static class DosShellNativeChildCore
 				}
 				else
 				{
-					var current = DosCommandLineInterfaceCodec.Read(ref dos, cli).CurrentInput;
-					_ = NativeForegroundDosVectors.SelectInput(library, startupCli.StandardInput);
-					DosCommandLineInterfaceCodec.WriteCurrentInput(ref dos, cli, startupCli.StandardInput);
+					var current = commandLine->CurrentInput;
+					_ = NativeForegroundDosVectors.SelectInput(library, standardInput);
+					commandLine->CurrentInput = standardInput;
 					// Execute may already have closed the startup input and installed
 					// its own reader. Close it only while the CLI still identifies it.
-					if (current == startupCli.CurrentInput && current.IsNotNull &&
-						current != startupCli.StandardOutput)
+					if (current == startupInput && current.IsNotNull &&
+						current != standardOutput)
 						_ = PublicShellFileServices.Close(library, current);
 					global::Amiga.Exec.CloseLibrary(library);
 					status = shell.TryStartInteractiveScript(cli, out result);
-					while (status == ShellScriptExecutionStatus.Pending)
-					{
-						if (!shell.TryPrepareScriptWait(cli) ||
-							!shell.TryParkScriptWait(cli, uint.MaxValue) ||
-							!shell.TryPollScriptExecution(cli, out status, out result))
-						{
-							_ = shell.AbortScriptExecution(cli);
-							result = (int)ShellCommandResult.Error;
-							status = ShellScriptExecutionStatus.Failed;
-							break;
-						}
-					}
+					status = FinishPendingScript(ref shell, cli, status, ref result);
 				}
 			}
 		}
@@ -208,24 +187,29 @@ internal static class DosShellNativeChildCore
 		// file. Once that reader reaches EOF, resume the original console.
 		// EndCLI and a console EOF clear cli_Interactive during teardown.
 		while (interactiveStartup && status == ShellScriptExecutionStatus.Completed &&
-			DosCommandLineInterfaceCodec.Read(ref dos, cli).Interactive != 0)
+			commandLine->Interactive != 0)
 		{
 			status = shell.TryStartInteractiveScript(cli, out result);
-			while (status == ShellScriptExecutionStatus.Pending)
-			{
-				if (!shell.TryPrepareScriptWait(cli) ||
-					!shell.TryParkScriptWait(cli, uint.MaxValue) ||
-					!shell.TryPollScriptExecution(cli, out status, out result))
-				{
-					_ = shell.AbortScriptExecution(cli);
-					result = (int)ShellCommandResult.Error;
-					status = ShellScriptExecutionStatus.Failed;
-					break;
-				}
-			}
+			status = FinishPendingScript(ref shell, cli, status, ref result);
 		}
 		if (path.IsNotNull) dos.FreeGuest(path, pathLength + 1);
 		return Complete(ref dos, task, unchecked((uint)result));
+	}
+
+	private static ShellScriptExecutionStatus FinishPendingScript(ref DosShellNativePlatform shell,
+		APTR cli, ShellScriptExecutionStatus status, ref int result)
+	{
+		while (status == ShellScriptExecutionStatus.Pending)
+		{
+			if (!shell.TryPrepareScriptWait(cli) || !shell.TryParkScriptWait(cli, uint.MaxValue) ||
+				!shell.TryPollScriptExecution(cli, out status, out result))
+			{
+				_ = shell.AbortScriptExecution(cli);
+				result = (int)ShellCommandResult.Error;
+				return ShellScriptExecutionStatus.Failed;
+			}
+		}
+		return status;
 	}
 
 	private static uint CStringLength(ref CopperSharpNativeDosPlatform dos,

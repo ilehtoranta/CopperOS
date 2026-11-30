@@ -602,16 +602,17 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	/// borrowed from the child Process and therefore remains open when the
 	/// runner reaches EOF or fails.
 	/// </summary>
-	public ShellScriptExecutionStatus TryStartInteractiveScript(APTR cli,
+	public unsafe ShellScriptExecutionStatus TryStartInteractiveScript(APTR cli,
 		out int result)
 	{
 		var dos = CreateDos();
 		result = (int)ShellCommandResult.Error;
 		if (cli.IsNull || !DosCommandLineInterfaceCodec.IsMapped(ref dos, cli))
 			return ShellScriptExecutionStatus.Failed;
-		var cliValue = DosCommandLineInterfaceCodec.Read(ref dos, cli);
-		var input = cliValue.CurrentInput.IsNotNull ? cliValue.CurrentInput :
-			cliValue.StandardInput;
+		var commandLine = (CommandLineInterface*)cli.Raw;
+		var standardInput = commandLine->StandardInput;
+		var currentInput = commandLine->CurrentInput;
+		var input = currentInput.IsNotNull ? currentInput : standardInput;
 		if (input.IsNull)
 		{
 			DosCommandLineInterfaceCodec.WriteInteractive(ref dos, cli, 0);
@@ -619,7 +620,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		}
 		// CliInitRun can supply a separate command stream. Commands still receive
 		// the CLI's standard input, which can be a console or caller-owned file.
-		var commandInput = cliValue.StandardInput.IsNotNull ? cliValue.StandardInput : input;
+		var commandInput = standardInput.IsNotNull ? standardInput : input;
 		var status = StartScriptRunner(cli, input, commandInput, 0, APTR.Null, 0,
 			APTR.Null, 0, out result, out var started);
 		if (!started) DosCommandLineInterfaceCodec.WriteInteractive(ref dos, cli, 0);
@@ -630,7 +631,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	/// Runs one command supplied in Process.pr_Arguments while preserving the
 	/// CLI input stream as the command's standard input.
 	/// </summary>
-	public ShellScriptExecutionStatus TryExecuteCommand(APTR cli, APTR command,
+	public unsafe ShellScriptExecutionStatus TryExecuteCommand(APTR cli, APTR command,
 		uint commandLength, out int result)
 	{
 		var dos = CreateDos();
@@ -653,9 +654,9 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			_ = SetShellError(DOS.Error.NoFreeStore);
 			return ShellScriptExecutionStatus.Failed;
 		}
-		var cliValue = DosCommandLineInterfaceCodec.Read(ref dos, cli);
-		var standardInput = cliValue.CurrentInput.IsNotNull ?
-			cliValue.CurrentInput : cliValue.StandardInput;
+		var commandLine = (CommandLineInterface*)cli.Raw;
+		var currentInput = commandLine->CurrentInput;
+		var standardInput = currentInput.IsNotNull ? currentInput : commandLine->StandardInput;
 		if (standardInput.IsNull)
 		{
 			_ = ShellCommandSource.Release(ref this, commandInput);
@@ -665,7 +666,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			APTR.Null, 0, APTR.Null, 0, out result, out _);
 	}
 
-	private ShellScriptExecutionStatus StartScriptRunner(APTR cli,
+	private unsafe ShellScriptExecutionStatus StartScriptRunner(APTR cli,
 		BPTR readerInput, BPTR commandInput, uint inputOwned,
 		APTR scriptArguments, uint scriptArgumentLength, APTR scriptSourcePath,
 		uint scriptSourcePathLength, out int result, out bool started)
@@ -678,9 +679,13 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			ReleaseOwnedReader(readerInput, inputOwned);
 			return ShellScriptExecutionStatus.Failed;
 		}
-		var cliValue = DosCommandLineInterfaceCodec.Read(ref dos, cli);
-        var interactiveReader = inputOwned == 0 && cliValue.Interactive != 0 &&
-            cliValue.CurrentInput == cliValue.StandardInput;
+        var commandLine = (CommandLineInterface*)cli.Raw;
+        var interactiveReader = inputOwned == 0 && commandLine->Interactive != 0 &&
+            commandLine->CurrentInput == commandLine->StandardInput;
+        var output = commandLine->CurrentOutput;
+        if (output.IsNull) output = commandLine->StandardOutput;
+        var returnCode = commandLine->ReturnCode;
+        var failLevel = commandLine->FailLevel;
         var ownedArguments = CopyScriptArguments(ref dos, scriptArguments,
 			scriptArgumentLength);
 		if (scriptArgumentLength != 0 && ownedArguments.IsNull)
@@ -758,8 +763,6 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 				? DOS.Error.NoFreeStore : DOS.Error.ObjectWrongType);
 			return ShellScriptExecutionStatus.Failed;
 		}
-		var output = cliValue.CurrentOutput.IsNotNull
-			? cliValue.CurrentOutput : cliValue.StandardOutput;
 		if (!TryCurrentScriptProcess(cli, out var currentDirectory, out var errorOutput))
 		{
 			ReleaseRunner(runner);
@@ -768,14 +771,14 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		// Returning from an Execute work file starts another console frame,
 		// but IF ERROR and the prompt still belong to the CLI's last command.
 		var initialResult = (int)ShellCommandResult.Ok;
-		if (interactiveReader) initialResult = cliValue.ReturnCode;
+		if (interactiveReader) initialResult = returnCode;
 		var initial = new ShellScriptFrameState
 		{
 			Parent = cli, Cli = cli, Input = commandInput, Output = output,
 			Error = errorOutput, CurrentDirectory = currentDirectory,
 			CurrentLine = 1, CurrentOffset = 0,
-			FailureLimit = cliValue.FailLevel > 0
-				? unchecked((uint)cliValue.FailLevel)
+			FailureLimit = failLevel > 0
+				? unchecked((uint)failLevel)
 				: ShellScriptFrameCodec.DefaultFailureLimit,
 			LastResult = initialResult,
 			Flags = ShellScriptFrameFlags.Active |
@@ -905,7 +908,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		return false;
 	}
 
-	private ShellScriptExecutionStatus RunScriptRunner(APTR runner,
+	private unsafe ShellScriptExecutionStatus RunScriptRunner(APTR runner,
 		out int result)
 	{
 		var dos = CreateDos();
@@ -973,7 +976,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
             if (process.IsNull || !DosProcessCodec.IsMapped(ref dos, process) ||
                 DosProcessCodec.ReadCommandLineInterface(ref dos, process).Address != stored.Cli ||
                 !ShellScriptFrameCodec.TrySetCurrentDirectory(ref this, stored.Frame,
-                    BPTR.FromRaw(dos.ReadUInt32(process, DosLayout.Process.CurrentDirectory))))
+                    ((Process*)process.Raw)->CurrentDirectory))
             {
                 ReleaseBoundRunner(runner, stored.Cli, stored.Frame);
                 _ = SetShellError(DOS.Error.ObjectWrongType);

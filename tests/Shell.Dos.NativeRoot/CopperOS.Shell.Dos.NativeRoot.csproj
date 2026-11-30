@@ -4,6 +4,7 @@
     <AssemblyName>CopperOS.Shell.Dos.NativeRoot</AssemblyName>
     <RootNamespace>CopperOS.Shell.Dos.NativeRoot</RootNamespace>
     <ImplicitUsings>false</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>false</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>1591</NoWarn>

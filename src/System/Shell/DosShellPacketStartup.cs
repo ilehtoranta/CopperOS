@@ -8,7 +8,7 @@ namespace CopperOS.Shell.Dos;
 /// <summary>Initializes and retires a DOS packet-started Shell using public vectors.</summary>
 internal static class DosShellPacketStartup
 {
-    public static uint Run(APTR task)
+    public static unsafe uint Run(APTR task)
     {
         var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
         if (dos.IsNull) return 20;
@@ -21,8 +21,9 @@ internal static class DosShellPacketStartup
             APTR.WriteUInt32(segments, 16, APTR.ReadUInt32(segments, 12));
             APTR.WriteUInt32(segments, 12, 0);
         }
-        var kind = (APTR.ReadUInt32(packet, 12) != 0 ? 2 : 0) |
-                   (APTR.ReadUInt32(packet, 16) != 0 ? 1 : 0);
+        var startupPacket = (DosPacket*)packet.Raw;
+        var kind = (startupPacket->Result1 != 0 ? 2 : 0) |
+                   (startupPacket->Result2 != 0 ? 1 : 0);
         if (kind != 0 && kind != 2)
         {
             ReplyOriginal(dos, packet);
@@ -51,34 +52,37 @@ internal static class DosShellPacketStartup
             global::Amiga.Exec.CloseLibrary(dos);
             return 20;
         }
-        var cliData = DosCommandLineInterfaceCodec.Read(ref guest, cli);
-        DosCommandLineInterfaceCodec.WriteReturnCode(ref guest, cli, 0);
-        DosCommandLineInterfaceCodec.WriteResult2(ref guest, cli, 0);
-        if (cliData.CurrentInput.IsNotNull) NativeForegroundDosVectors.SelectInput(dos, cliData.CurrentInput);
-        if (cliData.StandardOutput.IsNotNull) NativeForegroundDosVectors.SelectOutput(dos, cliData.StandardOutput);
+        var commandLine = (CommandLineInterface*)cli.Raw;
+        var currentInput = commandLine->CurrentInput;
+        var standardOutput = commandLine->StandardOutput;
+        commandLine->ReturnCode = 0;
+        commandLine->Result2 = 0;
+        if (currentInput.IsNotNull) NativeForegroundDosVectors.SelectInput(dos, currentInput);
+        if (standardOutput.IsNotNull) NativeForegroundDosVectors.SelectOutput(dos, standardOutput);
         if (valid && (flags & 4) != 0)
-            DosCommandLineInterfaceCodec.WriteInteractive(ref guest, cli, 0);
+            commandLine->Interactive = 0;
         // Execute resumes cli_StandardInput after its command stream ends;
         // System terminates at the end of that stream.
         _ = DosShellNativeChildCore.RunFromInitializedCli(kind == 2 ||
             (valid && (flags & 4) == 0));
-        cliData = DosCommandLineInterfaceCodec.Read(ref guest, cli);
-        var result = cliData.ReturnCode;
-        var result2 = cliData.Result2;
+        var result = commandLine->ReturnCode;
+        var result2 = commandLine->Result2;
+        var standardInput = commandLine->StandardInput;
+        currentInput = commandLine->CurrentInput;
+        standardOutput = commandLine->StandardOutput;
         var output = PublicShellFileServices.Output(dos);
         if (output.IsNotNull) ShellPacketDosVectors.Flush(dos, output);
-        if (cliData.CurrentInput.IsNotNull && cliData.CurrentInput != cliData.StandardInput &&
-            cliData.CurrentInput != cliData.StandardOutput)
+        if (currentInput.IsNotNull && currentInput != standardInput && currentInput != standardOutput)
         {
-            if (cliData.StandardInput.IsNotNull) NativeForegroundDosVectors.SelectInput(dos, cliData.StandardInput);
-            _ = PublicShellFileServices.Close(dos, cliData.CurrentInput);
+            if (standardInput.IsNotNull) NativeForegroundDosVectors.SelectInput(dos, standardInput);
+            _ = PublicShellFileServices.Close(dos, currentInput);
         }
         var asynchronous = valid && (flags & 8) != 0;
-        if ((!valid || asynchronous || (flags & 2) == 0) && cliData.StandardInput.IsNotNull)
-            _ = PublicShellFileServices.Close(dos, cliData.StandardInput);
-        if ((!valid || asynchronous || (flags & 1) != 0) && cliData.StandardOutput.IsNotNull &&
-            cliData.StandardOutput != cliData.StandardInput)
-            _ = PublicShellFileServices.Close(dos, cliData.StandardOutput);
+        if ((!valid || asynchronous || (flags & 2) == 0) && standardInput.IsNotNull)
+            _ = PublicShellFileServices.Close(dos, standardInput);
+        if ((!valid || asynchronous || (flags & 1) != 0) && standardOutput.IsNotNull &&
+            standardOutput != standardInput)
+            _ = PublicShellFileServices.Close(dos, standardOutput);
         if (packet.IsNotNull) ShellPacketDosVectors.ReplyPkt(dos, packet, result, result2);
         var directory = PublicShellPathVectors.CurrentDir(dos, BPTR.Null);
         if (directory.IsNotNull) PublicShellPathVectors.UnLock(dos, directory);
@@ -86,9 +90,11 @@ internal static class DosShellPacketStartup
         return unchecked((uint)result);
     }
 
-    private static void ReplyOriginal(APTR dos, APTR packet) =>
-        ShellPacketDosVectors.ReplyPkt(dos, packet,
-            unchecked((int)APTR.ReadUInt32(packet, 12)), unchecked((int)APTR.ReadUInt32(packet, 16)));
+    private static unsafe void ReplyOriginal(APTR dos, APTR packet)
+    {
+        var original = (DosPacket*)packet.Raw;
+        ShellPacketDosVectors.ReplyPkt(dos, packet, original->Result1, original->Result2);
+    }
 }
 
 [AmigaLibrary("dos.library::shell-startup", AmigaLibraryBasePolicy.CallerProvided)]

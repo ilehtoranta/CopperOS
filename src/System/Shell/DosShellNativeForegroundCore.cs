@@ -78,7 +78,7 @@ internal static class DosShellNativeForegroundCore
         return executed;
     }
 
-    public static bool Execute(CopperSharpNativeDosPlatform dos,
+    public static unsafe bool Execute(CopperSharpNativeDosPlatform dos,
         APTR cli, in ShellScriptCommandInvocation command,
         in ShellScriptLookupResult lookup, BPTR input, BPTR output, BPTR error,
         out int result)
@@ -171,21 +171,22 @@ internal static class DosShellNativeForegroundCore
             global::Amiga.Exec.CloseLibrary(library);
             return false;
         }
-        var task = dos.CurrentDosTask;
+        var task = (Process*)dos.CurrentDosTask.Raw;
         var savedInput = NativeForegroundDosVectors.SelectInput(library, input);
         var savedOutput = NativeForegroundDosVectors.SelectOutput(library, output);
-        var savedError = DosProcessCodec.ReadCurrentError(ref dos, task);
-        DosProcessCodec.WriteCurrentError(ref dos, task, error);
-        var stack = DosCommandLineInterfaceCodec.Read(ref dos, cli).DefaultStack;
+        var savedError = task->CurrentError;
+        task->CurrentError = error;
+        var commandLine = (CommandLineInterface*)cli.Raw;
+        var stack = commandLine->DefaultStack;
         // cli_Module belongs to the Shell. RunCommand preserves it even for
         // nested calls; commands can use it to detach a worker HUNK before
         // returning and letting the Shell unload the remaining command chain.
-        var savedModule = dos.ReadUInt32(cli, DosLayout.CommandLineInterface.Module);
-        dos.WriteUInt32(cli, DosLayout.CommandLineInterface.Module, segment.Raw);
+        var savedModule = commandLine->Module;
+        commandLine->Module = segment;
         var savedHome = home.IsNotNull ? NativeForegroundDosVectors.SetProgramDir(library, home) : BPTR.Null;
         result = NativeForegroundDosVectors.RunCommand(library, segment,
             stack == 0 ? 4096 : unchecked(stack << 2), text, (int)length);
-        dos.WriteUInt32(cli, DosLayout.CommandLineInterface.Module, savedModule);
+        commandLine->Module = savedModule;
         var ioError = PublicShellFileServices.GetError(library);
         if (home.IsNotNull)
         {
@@ -194,7 +195,7 @@ internal static class DosShellNativeForegroundCore
         }
         NativeForegroundDosVectors.SelectInput(library, savedInput);
         NativeForegroundDosVectors.SelectOutput(library, savedOutput);
-        DosProcessCodec.WriteCurrentError(ref dos, task, savedError);
+        task->CurrentError = savedError;
         NativeForegroundDosVectors.SetProgramName(library, savedName);
         dos.FreeGuest(text, capacity);
         Release(ref dos, library, segment, resident);
