@@ -2284,8 +2284,13 @@ public sealed class ShellScriptEngineTests
         Assert.Equal((int)ShellCommandResult.Error, failed.CommandResult);
     }
 
-    [Fact]
-    public void Step_records_line_metadata_in_an_optional_guest_input_record()
+    [Theory]
+    [InlineData(1u, 1100u, 256u, true)]
+    [InlineData(2u, 1100u, 256u, false)]
+    [InlineData(1u, 1104u, 256u, false)]
+    [InlineData(1u, 1100u, 257u, false)]
+    public void Step_records_line_metadata_only_for_the_matching_guest_input_record(
+        uint handle, uint buffer, uint capacity, bool matches)
     {
         EchoCommandTests.TestShellPlatform platform = new();
         platform.Store.ScriptText = "Echo hello\n";
@@ -2293,9 +2298,11 @@ public sealed class ShellScriptEngineTests
         APTR inputRecord = new(2800);
         ShellScriptInputState input = new()
         {
-            Handle = new BPTR(1),
-            Buffer = new APTR(1100),
-            Capacity = 256,
+            Handle = new BPTR(handle),
+            Buffer = new APTR(buffer),
+            Capacity = capacity,
+            Line = 9,
+            Offset = 17,
         };
         Assert.True(ShellScriptInputCodec.Initialize(
             ref platform, inputRecord, in input));
@@ -2303,14 +2310,14 @@ public sealed class ShellScriptEngineTests
             ref platform, frame, inputRecord));
         ShellScriptStepWorkspace workspace = CreateWorkspace();
 
-        Assert.Equal(ShellScriptStepStatus.Executed,
+        Assert.Equal(matches ? ShellScriptStepStatus.Executed : ShellScriptStepStatus.PlatformFailure,
             ShellScriptEngine.Step(ref platform, frame, in workspace,
                 out _));
         Assert.True(ShellScriptInputCodec.TryRead(
             ref platform, inputRecord, out var recorded));
-        Assert.Equal((uint)10, recorded.Length);
-        Assert.Equal((uint)1, recorded.Line);
-        Assert.Equal((uint)0, recorded.Offset);
+        Assert.Equal(matches ? 10u : 0u, recorded.Length);
+        Assert.Equal(matches ? 1u : 9u, recorded.Line);
+        Assert.Equal(matches ? 0u : 17u, recorded.Offset);
         Assert.Equal((uint)0, recorded.Cursor);
     }
 

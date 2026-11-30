@@ -639,31 +639,13 @@ public static partial class ShellScriptEngine
             return step.Status;
         }
 
-		if (!fromDeferredCommand && state.InputState.IsNotNull)
-        {
-            if (!ShellScriptInputCodec.TryRead(
-                    ref platform, state.InputState, out var inputState) ||
-                inputState.Handle.Raw != state.Input.Raw ||
-                inputState.Buffer.Raw != workspace.Line.Raw ||
-                inputState.Capacity > workspace.LineCapacity ||
-                !ShellScriptInputCodec.TryRecordLine(
-                    ref platform,
-                    state.InputState,
-                    state.CurrentLine,
-                    state.CurrentOffset,
-                    lineLength,
-                    endOfFile))
-            {
-        step = MakeStep(
-                    ShellScriptStepStatus.PlatformFailure,
-                    ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error,
-                    state.CurrentLine,
-                    state.CurrentOffset,
-                    0);
-                return step.Status;
-            }
-        }
+		if (!fromDeferredCommand && state.InputState.IsNotNull &&
+			!ShellScriptInputCodec.TryRecordSourceLine(ref platform, in state, in workspace, lineLength, endOfFile))
+		{
+			step = MakeStep(ShellScriptStepStatus.PlatformFailure, ShellInternalCommand.Unknown,
+				(int)ShellCommandResult.Error, state.CurrentLine, state.CurrentOffset, 0);
+			return step.Status;
+		}
 
         if (endOfFile != 0 && lineLength == 0)
         {

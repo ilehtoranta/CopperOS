@@ -317,10 +317,18 @@ public static class ShellScriptFrameCodec
         out uint controlTopRaw)
         where TPlatform : struct, IAmigaGuestMemory
     {
-        controlTopRaw = 0;
+        var ok = TryReadControlTopAddress(ref platform, frame, out var controlTop);
+        controlTopRaw = controlTop.Raw;
+        return ok;
+    }
+
+    internal static bool TryReadControlTopAddress<TPlatform>(ref TPlatform platform, APTR frame,
+        out APTR controlTop) where TPlatform : struct, IAmigaGuestMemory
+    {
+        controlTop = APTR.Null;
         if (!HasHeader(ref platform, frame))
             return false;
-        controlTopRaw = ReadControlTop(ref platform, frame).Raw;
+        controlTop = ReadControlTop(ref platform, frame);
         return true;
     }
 

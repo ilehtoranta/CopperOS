@@ -188,7 +188,7 @@ public sealed class ShellScriptFrameTests
             Parent = new APTR(3000),
             Kind = ShellScriptBlockKind.If,
             Flags = ShellScriptBlockFlags.ConditionFalse |
-                ShellScriptBlockFlags.Skipping,
+                ShellScriptBlockFlags.Skipping | ShellScriptBlockFlags.Backward,
             StartLine = 4,
             StartOffset = 32,
         };
@@ -208,6 +208,7 @@ public sealed class ShellScriptFrameTests
         Assert.Equal((uint)32, state.StartOffset);
         Assert.Equal((uint)9, state.TargetLine);
         Assert.Equal((uint)96, state.TargetOffset);
+        Assert.True((state.Flags & ShellScriptBlockFlags.Backward) != 0);
         Assert.True((state.Flags & ShellScriptBlockFlags.ElseSeen) != 0);
         Assert.False((state.Flags & ShellScriptBlockFlags.ConditionFalse) != 0);
         Assert.False((state.Flags & ShellScriptBlockFlags.Skipping) != 0);

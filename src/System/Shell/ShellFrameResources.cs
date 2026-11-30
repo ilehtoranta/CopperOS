@@ -88,11 +88,8 @@ public static class ShellFrameResources
         if (raw == 0) return true;
         var record = APTR.FromPointer(raw);
         if (!ValidRecord(ref memory, frame, record, ControlKind, out _) ||
-            memory.ReadUInt32(record, 0) != ShellScriptControlCodec.Magic ||
-            memory.ReadUInt32(record, 4) != ShellScriptControlCodec.Version) return false;
-        var kind = memory.ReadUInt32(record, 12);
-        if (kind != (uint)ShellScriptBlockKind.If && kind != (uint)ShellScriptBlockKind.Skip) return false;
-        next = memory.ReadUInt32(record, 8);
+            !ShellScriptControlCodec.TryReadMappedLink(ref memory, record, out var parent, out _, out _)) return false;
+        next = parent.Raw;
         return true;
     }
 
@@ -125,7 +122,7 @@ public static class ShellFrameResources
         while (control != 0)
         {
             var record = APTR.FromPointer(control);
-            control = memory.ReadUInt32(record, 8);
+            control = ShellScriptControlCodec.ReadMappedParent(ref memory, record).Raw;
             if (!FreeControl(ref memory, frame, record)) return false;
         }
         while (labels != 0)
