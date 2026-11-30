@@ -65,7 +65,7 @@ public struct ShellScriptRunnerRecord
 	public uint ErrorCodeBytes;
 }
 
-public static class ShellScriptRunnerCodec
+public static partial class ShellScriptRunnerCodec
 {
 	public const uint Magic = 0x5352_554E;
 	public const uint Version = 9;
@@ -176,10 +176,7 @@ public static class ShellScriptRunnerCodec
 		APTR record, BPTR input, APTR path, uint pathLength)
 		where TMemory : struct, IAmigaGuestMemory
 	{
-		if (input.IsNull || path.IsNull || pathLength == 0 || pathLength >= 256 ||
-			path.Raw > uint.MaxValue - pathLength ||
-			!memory.IsMapped(path, pathLength + 1) ||
-			memory.ReadUInt8(path, unchecked((int)pathLength)) != 0 ||
+		if (input.IsNull || !ValidTemporaryPath(ref memory, path, pathLength) ||
 			!TryRead(ref memory, record, out var value))
 			return false;
 		if (value.ScriptTemporaryPath.IsNull ||
@@ -208,12 +205,9 @@ public static class ShellScriptRunnerCodec
 		APTR record, APTR path, uint pathLength, BPTR input)
 		where TMemory : struct, IAmigaGuestMemory
 	{
-		if (!TryRead(ref memory, record, out var value) ||
-			value.ScriptTemporaryPath.IsNull || path.IsNull || pathLength == 0 ||
-			pathLength >= 256 || path.Raw != value.ScriptTemporaryPath.Raw + PromptCapturePathOffset ||
-			path.Raw > uint.MaxValue - pathLength ||
-			!memory.IsMapped(path, pathLength + 1) ||
-			memory.ReadUInt8(path, unchecked((int)pathLength)) != 0)
+		if (!TryRead(ref memory, record, out var value) || value.ScriptTemporaryPath.IsNull ||
+			path.Raw != value.ScriptTemporaryPath.Raw + PromptCapturePathOffset ||
+			!ValidTemporaryPath(ref memory, path, pathLength))
 			return false;
 		value.PromptCapturePathLength = pathLength;
 		value.PromptCaptureInput = input;
@@ -264,7 +258,10 @@ public static class ShellScriptRunnerCodec
 	private static bool Valid<TMemory>(ref TMemory memory, APTR record,
 		in ShellScriptRunnerRecord value)
 		where TMemory : struct, IAmigaGuestMemory =>
-		record.IsNotNull && memory.IsMapped(record, Size) &&
+		record.IsNotNull && memory.IsMapped(record, Size) && ValidFields(ref memory, in value);
+
+	private static bool ValidFields<TMemory>(ref TMemory memory, in ShellScriptRunnerRecord value)
+		where TMemory : struct, IAmigaGuestMemory =>
 		value.Cli.IsNotNull && value.Frame.IsNotNull && value.Input.IsNotNull &&
 		value.InputOwned <= 2 && (value.InputOwned != 2 || ShellCommandSource.IsValid(ref memory, value.Input)) &&
 		value.Line.IsNotNull && value.CommandName.IsNotNull &&
@@ -294,7 +291,7 @@ public static class ShellScriptRunnerCodec
 		value.PromptCapturePathLength < 256 &&
 		(value.PromptTemplate.IsNull
 			? value.PromptCaptureInput.IsNull && value.PromptCapturePathLength == 0 &&
-				(value.InputOwned != 0 || memory.IsMapped(value.Frame, FrameBytes) && (memory.ReadUInt32(value.Frame, 60) & 128) == 0)
+				(value.InputOwned != 0 || AllowsBorrowedInputWithoutPrompt(ref memory, value.Frame))
 			: memory.IsMapped(value.PromptTemplate, PromptTemplateBytes)) &&
 		(value.ScriptSourcePathLength == 0 ? value.ScriptSourcePath.IsNull :
 			value.ScriptSourcePath.IsNotNull &&
@@ -306,6 +303,16 @@ public static class ShellScriptRunnerCodec
 			memory.ReadUInt8(value.ScriptSourcePath,
 				unchecked((int)value.ScriptSourcePathLength)) == 0) &&
 		ValidState(value.State);
+
+	private static bool ValidTemporaryPath<TMemory>(ref TMemory memory, APTR path, uint length)
+		where TMemory : struct, IAmigaGuestMemory =>
+		path.IsNotNull && length != 0 && length < 256 && path.Raw <= uint.MaxValue - length &&
+		memory.IsMapped(path, length + 1) && memory.ReadUInt8(path, (int)length) == 0;
+
+	private static bool AllowsBorrowedInputWithoutPrompt<TMemory>(ref TMemory memory, APTR frame)
+		where TMemory : struct, IAmigaGuestMemory =>
+		memory.IsMapped(frame, FrameBytes) &&
+		(ShellScriptFrameCodec.ReadFlags(ref memory, frame) & ShellScriptFrameFlags.Interactive) == 0;
 
 	private static bool ValidState(ShellScriptRunnerState state) =>
 		state is ShellScriptRunnerState.Running or

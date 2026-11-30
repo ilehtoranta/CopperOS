@@ -72,10 +72,9 @@ public partial struct DosShellNativePlatform
         var commandLine = (CommandLineInterface*)cli.Raw;
         var currentInput = commandLine->CurrentInput;
         var standardInput = commandLine->StandardInput;
-        var runner = FindRunner(cli);
-        var borrowedInput = runner.IsNotNull &&
-            ShellScriptRunnerCodec.TryRead(ref dos, runner, out var reader) &&
-            reader.InputOwned == 0 && reader.Input == currentInput && currentInput != standardInput;
+        var reader = FindRunnerRecord(cli, out _);
+        var borrowedInput = reader != null && reader->InputOwned == 0 &&
+            reader->Input == currentInput && currentInput != standardInput;
         // Packet startup owns this borrowed stream. Leave it visible for its
         // owner to close; Execute can instead close it and adopt a new reader.
         if (!borrowedInput)

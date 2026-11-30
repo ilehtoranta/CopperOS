@@ -49,6 +49,9 @@ public static class PublicFileNativeProbe
         return ok ? 0 : 10;
     }
 
+    [M68kEntryPoint]
+    public static int RunnerMain() => RunCommandReader(requireUnbound: true) ? 0 : 20;
+
     private static bool RunWhy()
     {
         var platform = new DosShellNativePlatform(APTR.Null);
@@ -269,14 +272,14 @@ public static class PublicFileNativeProbe
         return ok;
     }
 
-    private static bool RunCommandReader()
+    private static bool RunCommandReader(bool requireUnbound = false)
     {
         var platform = new DosShellNativePlatform(APTR.Null);
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         var cli = DosProcessCodec.ReadCommandLineInterface(ref platform, task).Address;
         if (!ShellRunnerBinding.TryFind(ref platform, cli, out var existing, out _, out _)) return false;
         // A nested test command must not replace its enclosing live runner.
-        if (existing.IsNotNull) return true;
+        if (existing.IsNotNull) return !requireUnbound;
         var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
         if (dos.IsNull) return false;
         var input = PublicShellFileServices.Input(dos);
@@ -311,8 +314,9 @@ public static class PublicFileNativeProbe
             ScriptTemporaryPath = Part(workspace, ShellScriptWorkspaceLayout.Temporary),
             State = ShellScriptRunnerState.Running,
         };
+        var memory = new CopperSharpNativeDosPlatform();
         var initialized = ShellScriptFrameCodec.Initialize(ref platform, frame, in initial) &&
-            ShellScriptRunnerCodec.Initialize(ref platform, runner, in stored);
+            ShellScriptRunnerCodec.Initialize(ref memory, runner, in stored);
         if (!initialized)
         {
             _ = ShellCommandSource.Release(ref platform, source);
@@ -321,13 +325,14 @@ public static class PublicFileNativeProbe
             global::Amiga.Exec.CloseLibrary(dos);
             return false;
         }
+        var transitions = CheckRunnerTransitions(ref memory, runner, input, in stored);
         var published = ShellRunnerBinding.TryPublish(ref platform, cli, frame, runner);
-        var ok = published;
+        var ok = published && transitions;
         if (published)
         {
             ok = !platform.TryReadScriptLine(cli, input, 1, 0, workspace, 1,
                 out _, out _, out _, out _) &&
-                PublicShellFileServices.GetError(dos) == (int)DOS.Error.BufferOverflow;
+                PublicShellFileServices.GetError(dos) == (int)DOS.Error.BufferOverflow && ok;
             ok = platform.TryReadScriptLine(cli, input, 1, 0, workspace, 16,
                 out var length, out var line, out var offset, out var eof) &&
                 length == 1 && line == 2 && offset == 2 && eof == 0 && platform.ReadUInt8(workspace) == (byte)'X' && ok;
@@ -346,6 +351,28 @@ public static class PublicFileNativeProbe
         ShellRunnerArena.Free(ref platform, runner, true);
         global::Amiga.Exec.CloseLibrary(dos);
         return ok;
+    }
+
+    private static unsafe bool CheckRunnerTransitions(ref CopperSharpNativeDosPlatform memory,
+        APTR runner, BPTR file, in ShellScriptRunnerRecord initial)
+    {
+        var temporary = initial.ScriptTemporaryPath;
+        var capture = Part(temporary, ShellScriptRunnerCodec.PromptCapturePathOffset);
+        memory.WriteUInt16(temporary, 0, 0x7800); // "x"
+        memory.WriteUInt16(capture, 0, 0x7800);
+        // DOS file handles cannot replace Shell-owned command text while
+        // ownership is unchanged. A capture also needs a prompt buffer owner.
+        if (ShellScriptRunnerCodec.TrySetTemporaryInput(ref memory, runner, file, temporary, 1) ||
+            ShellScriptRunnerCodec.TrySetPromptCapture(ref memory, runner, capture, 1, file))
+            return false;
+        var live = ShellScriptRunnerCodec.GetNative(ref memory, runner);
+        return live != null && live->Input == initial.Input && live->InputOwned == initial.InputOwned &&
+            live->ScriptTemporaryPathLength == 0 && live->PromptCapturePathLength == 0 &&
+            live->PromptCaptureInput.IsNull &&
+            ShellScriptRunnerCodec.TrySetState(ref memory, runner, ShellScriptRunnerState.Pending, 5, 3) &&
+            live->State == ShellScriptRunnerState.Pending && live->Result == 5 && live->Steps == 3 &&
+            live->Input == initial.Input &&
+            ShellScriptRunnerCodec.TrySetState(ref memory, runner, ShellScriptRunnerState.Running, 0, 0);
     }
 
     private static APTR Part(APTR workspace, uint offset) => APTR.FromPointer(workspace.Raw + offset);

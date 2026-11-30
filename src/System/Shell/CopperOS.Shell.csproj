@@ -14,7 +14,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="DosShellNativeForegroundCore.cs;DosShellNativePlatform.Foreground.cs;DosShellPacketStartup.cs;DosShellPublicGlobalListing.cs;PublicShellResidentMutation.cs;PublicShellResidentListing.cs;PublicShellBackgroundCore.cs;PublicShellNewProcessCore.cs;PublicShellImageLease.cs;PublicShellWorkerStartup.cs;PublicShellStreamLeaseCore.cs;PublicShellContinuationCore.cs" />
-    <Compile Remove="DosShellPlatform.cs;DosShellNativeEntrypoints.cs;DosShellNativeParkEntrypoint.cs;DosShellNativePlatform.cs;DosShellNativeLaunchCore.cs;DosShellNativeChildCore.cs;DosShellPreparedChildCore.cs;DosQueueHandlerTaskNativeCore.cs;DosShellPathServices.cs" />
+    <Compile Remove="DosShellPlatform.cs;DosShellNativeEntrypoints.cs;DosShellNativeParkEntrypoint.cs;DosShellNativePlatform.cs;DosShellNativeLaunchCore.cs;DosShellNativeChildCore.cs;DosShellPreparedChildCore.cs;DosQueueHandlerTaskNativeCore.cs;DosShellPathServices.cs;ShellScriptRunner.Native.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(CopperOSUseLocalCopperSharp)' == 'true' and Exists('$(CopperSharp68kRoot)\Sdk.Amiga\CopperSharp.Sdk.Amiga.csproj')">
     <ProjectReference Include="$(CopperSharp68kRoot)\Sdk.Amiga.Support\CopperSharp.Sdk.Amiga.Support.csproj" />

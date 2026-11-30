@@ -127,6 +127,10 @@ public struct ShellScriptFrameState
 /// </summary>
 public static class ShellScriptFrameCodec
 {
+    internal static ShellScriptFrameFlags ReadFlags<TMemory>(ref TMemory memory, APTR frame)
+        where TMemory : struct, IAmigaGuestMemory =>
+        (ShellScriptFrameFlags)memory.ReadUInt32(frame, 60);
+
     public const uint Magic = 0x5343_4652;
 	public const uint Version = 5;
 	public const uint Size = 152;
@@ -172,7 +176,7 @@ public static class ShellScriptFrameCodec
         state.QuitResult = unchecked((int)platform.ReadUInt32(frame, 48));
         state.Condition = platform.ReadUInt32(frame, 52);
         state.Control = (ShellScriptFrameControl)platform.ReadUInt32(frame, 56);
-        state.Flags = (ShellScriptFrameFlags)platform.ReadUInt32(frame, 60);
+        state.Flags = ReadFlags(ref platform, frame);
         state.LabelCount = platform.ReadUInt32(frame, 64);
         state.ControlTop = APTR.FromPointer(platform.ReadUInt32(frame, 68));
         state.InputState = APTR.FromPointer(platform.ReadUInt32(frame, 72));
@@ -545,7 +549,7 @@ public static class ShellScriptFrameCodec
             platform.ReadUInt32(frame, 0) != Magic ||
             platform.ReadUInt32(frame, 4) != Version)
             return false;
-        var flags = (ShellScriptFrameFlags)platform.ReadUInt32(frame, 60);
+        var flags = ReadFlags(ref platform, frame);
         var branchFlags = ShellScriptFrameFlags.ConditionFalse |
             ShellScriptFrameFlags.Skipping | ShellScriptFrameFlags.ElseSeen;
         flags &= ~branchFlags;
