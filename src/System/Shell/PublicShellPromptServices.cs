@@ -17,7 +17,8 @@ internal static class PublicShellPromptServices
     public static bool Set<TMemory>(ref TMemory memory, APTR dos, APTR cli,
         APTR value, uint length, uint reset) where TMemory : struct, IShellRunnerMemory
     {
-        if (reset > 1 || !IsCurrentCli(ref memory, cli)) return Fail(dos, DOS.Error.ObjectWrongType);
+        if (reset > 1 || !IsCurrentCli(ref memory, cli, global::Amiga.Exec.FindTask(CString.FromPointer(0))))
+            return Fail(dos, DOS.Error.ObjectWrongType);
         var actual = value;
         var copy = APTR.Null;
         if (reset != 0) actual = Text("%N.%S>");
@@ -130,25 +131,31 @@ internal static class PublicShellPromptServices
     {
         context = default;
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
-        if (!IsCurrentCli(ref memory, cli) || task.IsNull) return false;
+        if (!IsCurrentCli(ref memory, cli, task)) return false;
+#if COPPEROS_PACKAGED_CLI_CODEC
         var value = DosCommandLineInterfaceCodec.Read(ref memory, cli);
-        if (!ReadBstr(ref memory, value.Prompt, out var prompt, out var promptLength) ||
-            !ReadBstr(ref memory, value.CurrentDirectoryName, out var directory, out var directoryLength)) return false;
+        var promptName = value.Prompt;
+        var directoryName = value.CurrentDirectoryName;
+        var returnCode = value.ReturnCode;
+#else
+        var promptName = DosCommandLineInterfaceCodec.ReadPrompt(ref memory, cli);
+        var directoryName = DosCommandLineInterfaceCodec.ReadCurrentDirectoryName(ref memory, cli);
+        var returnCode = DosCommandLineInterfaceCodec.ReadReturnCode(ref memory, cli);
+#endif
+        if (!ReadBstr(ref memory, promptName, out var prompt, out var promptLength) ||
+            !ReadBstr(ref memory, directoryName, out var directory, out var directoryLength)) return false;
         context.Prompt = prompt; context.PromptLength = promptLength;
         context.Directory = directory; context.DirectoryLength = directoryLength;
         context.ShellNumber = DosProcessCodec.ReadTaskNumber(ref memory, task);
-        context.ReturnCode = value.ReturnCode;
+        context.ReturnCode = returnCode;
         return true;
     }
 
-    private static bool IsCurrentCli<TMemory>(ref TMemory memory, APTR cli)
-        where TMemory : struct, IAmigaGuestMemory
-    {
-        var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
-        return cli.IsNotNull && task.IsNotNull && DosProcessCodec.IsMapped(ref memory, task) &&
+    private static bool IsCurrentCli<TMemory>(ref TMemory memory, APTR cli, APTR task)
+        where TMemory : struct, IAmigaGuestMemory =>
+        cli.IsNotNull && task.IsNotNull && DosProcessCodec.IsMapped(ref memory, task) &&
             DosCommandLineInterfaceCodec.IsMapped(ref memory, cli) &&
             DosProcessCodec.ReadCommandLineInterface(ref memory, task).Address == cli;
-    }
 
     private static bool ReadBstr<TMemory>(ref TMemory memory, BPTR pointer, out APTR text, out uint length)
         where TMemory : struct, IAmigaGuestMemory

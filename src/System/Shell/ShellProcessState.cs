@@ -48,7 +48,7 @@ public static class ShellProcessState
         if (existing.IsNotNull) { failure = ShellProcessStateFailure.AlreadyInstalled; return false; }
         var process = platform.CurrentRunnerProcess();
         var previous = DosProcessCodec.ReadShellPrivate(ref platform, process);
-        var commandFile = DosCommandLineInterfaceCodec.Read(ref platform, cli).CommandFile;
+        var commandFile = ShellCliFieldCodec.ReadCommandFile(ref platform, cli);
         var oldName = commandFile.Address;
         var oldLength = 0u;
         if (oldName.IsNotNull)
@@ -126,7 +126,7 @@ public static class ShellProcessState
         present = true;
         if (state.Raw > uint.MaxValue - Size || !platform.IsRunnerBindingMemory(state, Size)) return false;
         var name = APTR.FromPointer(state.Raw + CommandFileOffset);
-        if (DosCommandLineInterfaceCodec.Read(ref platform, cli).CommandFile != BPTR.FromAddress(name)) return false;
+        if (ShellCliFieldCodec.ReadCommandFile(ref platform, cli) != BPTR.FromAddress(name)) return false;
         var target = APTR.FromPointer(name.Raw + 1);
         if (text.Raw < target.Raw && text.Raw + length > target.Raw)
         {
@@ -250,7 +250,7 @@ public static class ShellProcessState
             DosProcessCodec.ReadShellPrivate(ref platform, process) != state.Raw ||
             platform.ReadUInt32(state, (int)ContinuationHeadOffset) != 0) return false;
         var name = APTR.FromPointer(state.Raw + CommandFileOffset);
-        if (DosCommandLineInterfaceCodec.Read(ref platform, cli).CommandFile != BPTR.FromAddress(name)) return false;
+        if (ShellCliFieldCodec.ReadCommandFile(ref platform, cli) != BPTR.FromAddress(name)) return false;
         var previous = platform.ReadUInt32(state, 16);
         var commandFile = BPTR.FromRaw(platform.ReadUInt32(state, 24));
         DosCommandLineInterfaceCodec.WriteCommandFile(ref platform, cli, commandFile);

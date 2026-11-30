@@ -67,7 +67,7 @@ internal static class PublicShellFaultServices
         if (output.IsNull) return Fail(dos, DOS.Error.InvalidLock);
         if (cli.IsNull || !DosCommandLineInterfaceCodec.IsMapped(ref memory, cli))
             return Fail(dos, DOS.Error.ObjectWrongType);
-        var code = DosCommandLineInterfaceCodec.Read(ref memory, cli).Result2;
+        var code = ShellCliFieldCodec.ReadResult2(ref memory, cli);
         var buffer = memory.AllocateRunnerMemory(BufferSize);
         if (buffer.IsNull || buffer.Raw > uint.MaxValue - BufferSize || !memory.IsMapped(buffer, BufferSize))
         {

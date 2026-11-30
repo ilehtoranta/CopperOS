@@ -1685,15 +1685,15 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		return true;
 	}
 
-	public bool TryReadPublishedCommandDiagnostics(APTR cli,
+	public unsafe bool TryReadPublishedCommandDiagnostics(APTR cli,
 		out ShellCommandDiagnostics diagnostics)
 	{
 		var dos = CreateDos();
 		diagnostics = default;
 		if (!DosCommandLineInterfaceCodec.IsMapped(ref dos, cli)) return false;
-		var published = DosCommandLineInterfaceCodec.Read(ref dos, cli);
-		diagnostics.ReturnCode = published.ReturnCode;
-		diagnostics.IoError = published.Result2;
+		var published = (CommandLineInterface*)cli.Raw;
+		diagnostics.ReturnCode = published->ReturnCode;
+		diagnostics.IoError = published->Result2;
 		return true;
 	}
 

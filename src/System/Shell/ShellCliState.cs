@@ -10,8 +10,7 @@ public static class ShellCliState
     {
         bytes = 0;
         if (!Valid(ref memory, cli)) return false;
-        var value = DosCommandLineInterfaceCodec.Read(ref memory, cli);
-        bytes = unchecked(value.DefaultStack << 2);
+        bytes = unchecked(ShellCliFieldCodec.ReadDefaultStack(ref memory, cli) << 2);
         return true;
     }
 
@@ -28,8 +27,8 @@ public static class ShellCliState
     {
         limit = 0;
         if (!Valid(ref memory, cli)) return false;
-        var value = DosCommandLineInterfaceCodec.Read(ref memory, cli);
-        limit = value.FailLevel > 0 ? unchecked((uint)value.FailLevel) :
+        var failLevel = ShellCliFieldCodec.ReadFailLevel(ref memory, cli);
+        limit = failLevel > 0 ? unchecked((uint)failLevel) :
             ShellScriptFrameCodec.DefaultFailureLimit;
         return true;
     }
@@ -47,7 +46,7 @@ public static class ShellCliState
         where TMemory : struct, IAmigaGuestMemory
     {
         if (!Valid(ref memory, cli)) return false;
-        var name = DosCommandLineInterfaceCodec.Read(ref memory, cli).CommandFile.Address;
+        var name = ShellCliFieldCodec.ReadCommandFile(ref memory, cli).Address;
         if (name.IsNull || !memory.IsMapped(name, 1)) return false;
         memory.WriteUInt8(name, 0, 0);
         return true;
