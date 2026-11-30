@@ -9,8 +9,7 @@ namespace CopperOS.Shell.Dos;
 /// <summary>Snapshots resident names while the DOS list is protected, then writes outside Forbid.</summary>
 internal static class PublicShellResidentListing
 {
-    private const uint OutputBytes = 1024;
-    private const uint OutputHeaderBytes = 16;
+    private const int OutputBytes = 1024;
 
     [StructLayout(LayoutKind.Sequential, Pack = 2)]
     private unsafe struct ListingTags
@@ -23,30 +22,46 @@ internal static class PublicShellResidentListing
         public fixed byte Pattern[32];
     }
 
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private unsafe struct OutputBuffer
+    {
+        public APTR Dos;
+        public BPTR Output;
+        public uint Count;
+        public fixed byte Bytes[OutputBytes];
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    private unsafe struct SnapshotEntry
+    {
+        public int UseCount;
+        public byte NameLength;
+        // The name continues up to NameLength bytes.
+        public fixed byte Name[1];
+    }
+
     private struct BufferedWriter : IShellResidentListWriter
     {
         // Native generic values use a single four-byte guest pointer.
         public APTR Context;
 
-        public int WriteByte(BPTR handle, byte value)
+        public unsafe int WriteByte(BPTR handle, byte value)
         {
-            var count = APTR.ReadUInt32(Context, 8);
-            if (handle.Raw != APTR.ReadUInt32(Context, 4) ||
-                (count == OutputBytes && !Drain())) return -1;
-            count = APTR.ReadUInt32(Context, 8);
-            APTR.WriteUInt8(Context, (int)(OutputHeaderBytes + count), value);
-            APTR.WriteUInt32(Context, 8, count + 1);
+            var buffer = (OutputBuffer*)Context.Raw;
+            if (handle != buffer->Output || (buffer->Count == OutputBytes && !Drain())) return -1;
+            var count = buffer->Count;
+            APTR.WriteUInt8(APTR.FromPointer((uint)buffer->Bytes), (int)count, value);
+            buffer->Count = count + 1;
             return value;
         }
-        public bool Drain()
+        public unsafe bool Drain()
         {
-            var count = APTR.ReadUInt32(Context, 8);
+            var buffer = (OutputBuffer*)Context.Raw;
+            var count = buffer->Count;
             if (count == 0) return true;
-            var dos = APTR.FromPointer(APTR.ReadUInt32(Context, 0));
-            var output = BPTR.FromRaw(APTR.ReadUInt32(Context, 4));
-            if (PublicShellFileServices.Write(dos, output,
-                APTR.FromPointer(Context.Raw + OutputHeaderBytes), count) != (int)count) return false;
-            APTR.WriteUInt32(Context, 8, 0);
+            if (PublicShellFileServices.Write(buffer->Dos, buffer->Output,
+                APTR.FromPointer((uint)buffer->Bytes), count) != (int)count) return false;
+            buffer->Count = 0;
             return true;
         }
         public bool TryGetInternalCommandEnabled(APTR cli, uint commandIdentity, out uint enabled)
@@ -97,8 +112,9 @@ internal static class PublicShellResidentListing
             if (snapshot.IsNull) { error = DOS.Error.NoFreeStore; break; }
             used = 0;
             global::Amiga.Exec.Forbid();
-            var status = modern ? CaptureTagged(ref memory, dos, ref tags, snapshot, capacity, ref used) :
-                CaptureV40(ref memory, dos, snapshot, capacity, ref used);
+            var found = modern ? TryFindTaggedHead(ref memory, dos, ref tags, out var head) :
+                TryFindV40Head(ref memory, dos, out head);
+            var status = found ? CaptureEntries(ref memory, head, snapshot, capacity, ref used) : 2;
             var capturedError = PublicShellFileServices.GetError(dos);
             global::Amiga.Exec.Permit();
             if (status == 0) break;
@@ -112,24 +128,23 @@ internal static class PublicShellResidentListing
         var success = false;
         if (error == DOS.Error.None)
         {
-            var buffer = APTR.FromPointer(global::Amiga.Exec.AllocMem(OutputHeaderBytes + OutputBytes,
-                global::Amiga.Exec.MemoryFlags.Public));
-            if (buffer.IsNull) error = DOS.Error.NoFreeStore;
+            var buffer = (OutputBuffer*)global::Amiga.Exec.AllocMem((uint)sizeof(OutputBuffer),
+                global::Amiga.Exec.MemoryFlags.Public).Raw;
+            if (buffer == null) error = DOS.Error.NoFreeStore;
             else
             {
                 // Reconcile any earlier buffered output before the bulk DOS
                 // writes, preserving order on a caller-owned output handle.
-                APTR.WriteUInt32(buffer, 0, dos.Raw);
-                APTR.WriteUInt32(buffer, 4, output.Raw);
-                APTR.WriteUInt32(buffer, 8, 0);
-                APTR.WriteUInt32(buffer, 12, 0);
-                var writer = new BufferedWriter { Context = buffer };
+                buffer->Dos = dos;
+                buffer->Output = output;
+                buffer->Count = 0;
+                var writer = new BufferedWriter { Context = APTR.FromPointer((uint)buffer) };
                 success = ShellPacketDosVectors.Flush(dos, output) != 0 &&
                     ShellResidentListFormatter.WriteHeader(ref writer, output) &&
                     WriteEntries(ref shell, ref writer, cli, output, snapshot, used, includeSystem) &&
                     writer.Drain();
                 var writeError = PublicShellFileServices.GetError(dos);
-                global::Amiga.Exec.FreeMem(buffer.Raw, OutputHeaderBytes + OutputBytes);
+                global::Amiga.Exec.FreeMem((uint)buffer, (uint)sizeof(OutputBuffer));
                 PublicShellFileServices.SetError(dos, (DOS.Error)writeError);
             }
             if (!success && error == DOS.Error.None) error = (DOS.Error)PublicShellFileServices.GetError(dos);
@@ -144,60 +159,49 @@ internal static class PublicShellResidentListing
     // V40 has no public way to enumerate unknown names. Its SDK RootNode and
     // DosInfo layouts expose the resident-list head at di_NetHand. Isolate
     // that compatibility fallback here; V50 uses FindSegmentTagList instead.
-    private static unsafe int CaptureV40(ref CopperSharpNativeDosPlatform memory, APTR dos,
-        APTR snapshot, uint capacity, ref uint used)
+    private static unsafe bool TryFindV40Head(ref CopperSharpNativeDosPlatform memory, APTR dos,
+        out APTR head)
     {
+        head = APTR.Null;
         var root = ((DosLibrary*)dos.Raw)->Root;
-        if (root.IsNull || !memory.IsMapped(root, DosLayout.RootNode.Info + 4)) return 2;
+        if (root.IsNull || !memory.IsMapped(root, DosLayout.RootNode.Info + 4)) return false;
         var info = ((RootNode*)root.Raw)->Info.Address;
-        if (info.IsNull || !memory.IsMapped(info, DosLayout.DosInfo.NetworkHandler + 4)) return 2;
-        var next = BPTR.FromRaw(((DosInfo*)info.Raw)->NetworkHandler.Raw);
-        while (next.IsNotNull)
-        {
-            var entry = next.Address;
-            var result = Append(ref memory, entry, snapshot, capacity, ref used);
-            if (result != 0) return result;
-            next = DosSegmentCodec.ReadNext(ref memory, entry);
-        }
-        return 0;
+        if (info.IsNull || !memory.IsMapped(info, DosLayout.DosInfo.NetworkHandler + 4)) return false;
+        head = BPTR.FromRaw(((DosInfo*)info.Raw)->NetworkHandler.Raw).Address;
+        return true;
     }
 
-    private static int CaptureTagged(ref CopperSharpNativeDosPlatform memory, APTR dos,
-        ref ListingTags tags, APTR snapshot, uint capacity, ref uint used)
+    private static bool TryFindTaggedHead(ref CopperSharpNativeDosPlatform memory, APTR dos,
+        ref ListingTags tags, out APTR head)
     {
         // The tag API enumerates ordinary and system entries separately.
         // Find the first of each, then follow the public Segment links so
         // entries of the two kinds keep their actual list order.
+        head = APTR.Null;
         tags.From.Data = 0;
         tags.System.Data = 0;
         var tagList = TagItem.AddressOf(ref tags.MatchPattern);
         var ordinary = PublicShellResidentVectors.FindSegmentTagList(dos, tagList);
         var error = PublicShellFileServices.GetError(dos);
-        if (ordinary.IsNull && error != 0 && error != (int)DOS.Error.ObjectNotFound) return 2;
+        if (ordinary.IsNull && error != 0 && error != (int)DOS.Error.ObjectNotFound) return false;
         tags.System.Data = 1;
         var system = PublicShellResidentVectors.FindSegmentTagList(dos, tagList);
         error = PublicShellFileServices.GetError(dos);
-        if (system.IsNull && error != 0 && error != (int)DOS.Error.ObjectNotFound) return 2;
-        var head = ordinary.IsNotNull ? ordinary : system;
+        if (system.IsNull && error != 0 && error != (int)DOS.Error.ObjectNotFound) return false;
+        head = ordinary.IsNotNull ? ordinary : system;
         if (ordinary.IsNotNull && system.IsNotNull && ordinary != system)
         {
-            if (!Follows(ref memory, ordinary, system, out var systemFollows)) return 2;
+            if (!Follows(ref memory, ordinary, system, out var systemFollows)) return false;
             if (!systemFollows)
             {
-                if (!Follows(ref memory, system, ordinary, out var ordinaryFollows) || !ordinaryFollows) return 2;
+                if (!Follows(ref memory, system, ordinary, out var ordinaryFollows) || !ordinaryFollows) return false;
                 head = system;
             }
         }
-        while (head.IsNotNull)
-        {
-            var result = Append(ref memory, head, snapshot, capacity, ref used);
-            if (result != 0) return result;
-            head = DosSegmentCodec.ReadNext(ref memory, head).Address;
-        }
-        return 0;
+        return true;
     }
 
-    private static bool Follows(ref CopperSharpNativeDosPlatform memory, APTR first,
+    private static unsafe bool Follows(ref CopperSharpNativeDosPlatform memory, APTR first,
         APTR target, out bool found)
     {
         found = false;
@@ -206,41 +210,46 @@ internal static class PublicShellResidentListing
         {
             if (current == target) { found = true; return true; }
             if (!DosSegmentCodec.IsMapped(ref memory, current)) return false;
-            current = DosSegmentCodec.ReadNext(ref memory, current).Address;
+            current = ((Segment*)current.Raw)->Next.Address;
         }
         return true;
     }
 
-    // Records are aligned: LONG use count, UBYTE name length, name bytes.
-    private static int Append(ref CopperSharpNativeDosPlatform memory, APTR entry,
+    private static unsafe int CaptureEntries(ref CopperSharpNativeDosPlatform memory, APTR head,
         APTR snapshot, uint capacity, ref uint used)
     {
-        if (!DosSegmentCodec.IsMapped(ref memory, entry)) return 2;
-        var length = (uint)memory.ReadUInt8(entry, DosLayout.Segment.Name);
-        if (entry.Raw > uint.MaxValue - DosLayout.Segment.Name - length - 1 ||
-            !memory.IsMapped(entry, (uint)DosLayout.Segment.Name + length + 1)) return 2;
-        var size = (length + 8) & ~3u;
-        if (used > capacity || size > capacity - used) return 1;
-        var record = APTR.FromPointer(snapshot.Raw + used);
-        memory.WriteUInt32(record, 0, unchecked((uint)DosSegmentCodec.ReadUseCount(ref memory, entry)));
-        memory.WriteUInt8(record, 4, (byte)length);
-        for (var i = 0u; i < length; i++)
-            memory.WriteUInt8(record, (int)i + 5, memory.ReadUInt8(entry, (int)i + DosLayout.Segment.Name + 1));
-        used += size;
+        var current = head;
+        while (current.IsNotNull)
+        {
+            if (!DosSegmentCodec.IsMapped(ref memory, current)) return 2;
+            var segment = (Segment*)current.Raw;
+            var name = DosSegmentCodec.NameAddress(current);
+            var length = (uint)APTR.ReadUInt8(name, 0);
+            if (!memory.IsMapped(name, length + 1)) return 2;
+            var size = EntryBytes(length);
+            if (used > capacity || size > capacity - used) return 1;
+            var entry = (SnapshotEntry*)(snapshot.Raw + used);
+            entry->UseCount = segment->UseCount;
+            global::Amiga.Exec.CopyMem(name, APTR.FromPointer((uint)&entry->NameLength), length + 1);
+            used += size;
+            current = segment->Next.Address;
+        }
         return 0;
     }
 
-    private static bool WriteEntries(ref DosShellNativePlatform shell, ref BufferedWriter writer,
+    private static uint EntryBytes(uint length) => (length + 8) & ~3u;
+
+    private static unsafe bool WriteEntries(ref DosShellNativePlatform shell, ref BufferedWriter writer,
         APTR cli, BPTR output, APTR snapshot, uint used, uint includeSystem)
     {
         var offset = 0u;
         var wroteInternals = false;
         while (offset < used)
         {
-            var record = APTR.FromPointer(snapshot.Raw + offset);
-            var count = unchecked((int)shell.ReadUInt32(record));
-            var length = (uint)shell.ReadUInt8(record, 4);
-            var name = APTR.FromPointer(record.Raw + 5);
+            var entry = (SnapshotEntry*)(snapshot.Raw + offset);
+            var count = entry->UseCount;
+            var length = (uint)entry->NameLength;
+            var name = APTR.FromPointer((uint)entry->Name);
             var ownInternal = count == -2 &&
                 (ShellInternalCommandResolver.Resolve(ref shell, name, length) != ShellInternalCommand.Unknown ||
                  ShellTextParser.EqualsPacked(ref shell, name, length, 0x2e6b6574, 0) ||
@@ -259,7 +268,7 @@ internal static class PublicShellResidentListing
             var selected = !ownInternal && (count >= 0 || count == -2 || (includeSystem != 0 && count == -1));
             if (selected && !ShellResidentListFormatter.WriteEntry(ref writer, output, name, length, count))
                 return false;
-            offset += (length + 8) & ~3u;
+            offset += EntryBytes(length);
         }
         return offset == used && (wroteInternals || ShellResidentListFormatter.WriteInternals(ref writer, cli, output));
     }

@@ -50,6 +50,61 @@ public static class PublicResidentMutationNativeProbe
         return ok ? 0 : 10;
     }
 
+    [M68kEntryPoint]
+    public static int ListingMain()
+    {
+        var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        if (dos.IsNull) return 20;
+        var shell = new DosShellNativePlatform(APTR.Null);
+        var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        var cli = DosProcessCodec.ReadCommandLineInterface(ref shell, task).Address;
+        var fixture = Text("SYS:C/ResidentFixture");
+        APTR.WriteUInt8(APTR.FromPointer(0x00bfe101), 0,
+            PublicShellResidentServices.SupportsTagVector(dos, -DosLvo.FindSegmentTagList) ? (byte)0xe5 : (byte)0xe4);
+        var request = new ShellResidentManagementRequest
+        {
+            File = fixture, FileLength = Length(fixture), Add = 1, Force = 1,
+            Output = PublicShellFileServices.Output(dos),
+        };
+        var ok = ShellProcessState.TryInstall(ref shell, cli, out var state);
+        if (ok)
+        {
+            ok = AddListingEntry(ref request, Text("RESIDENT_OLD_abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"), 0) &&
+                AddListingEntry(ref request, Text("RESIDENT_SYSTEM_abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"), 1) &&
+                AddListingEntry(ref request, Text("RESIDENT_NEW_abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"), 0) &&
+                WriteListing(ref shell, dos, cli, Text("SYS:resident-default"), 0) &&
+                WriteListing(ref shell, dos, cli, Text("SYS:resident-system"), 1);
+            ok = ShellProcessState.TryRemove(ref shell, cli, state) && ok;
+        }
+        global::Amiga.Exec.CloseLibrary(dos);
+        return ok ? 0 : 20;
+    }
+
+    private static bool AddListingEntry(ref ShellResidentManagementRequest request, APTR name, uint system)
+    {
+        var memory = new CopperSharpNativeDosPlatform();
+        request.Name = name;
+        request.NameLength = Length(name);
+        request.System = system;
+        return PublicShellResidentMutation.Manage(ref memory, in request);
+    }
+
+    private static bool WriteListing(ref DosShellNativePlatform shell, APTR dos, APTR cli, APTR path, uint system)
+    {
+        var file = PublicShellFileServices.OpenOutput(dos, Text("NIL:"), 4, 0);
+        if (file.IsNull) return false;
+        var marker = APTR.FromPointer(0x00bfe101);
+        APTR.WriteUInt8(marker, 0, (byte)(0xe0 + 2 * system));
+        var listed = shell.TryListResidents(cli, file, system);
+        APTR.WriteUInt8(marker, 0, (byte)(0xe1 + 2 * system));
+        if (PublicShellFileServices.Close(dos, file) == 0 || !listed) return false;
+
+        file = PublicShellFileServices.OpenOutput(dos, path, Length(path), 0);
+        if (file.IsNull) return false;
+        listed = shell.TryListResidents(cli, file, system);
+        return PublicShellFileServices.Close(dos, file) != 0 && listed;
+    }
+
     private static bool RunCommands(out uint failures)
     {
         failures = 0;
