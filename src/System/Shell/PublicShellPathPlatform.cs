@@ -5,7 +5,7 @@ using CopperSharp.Sdk.Amiga;
 namespace CopperOS.Shell;
 
 /// <summary>Public Exec and DOS services for a CLI path transaction.</summary>
-public struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
+public unsafe struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
 {
     public PublicShellPathPlatform(APTR dos) => Dos = dos;
     private APTR Dos;
@@ -36,13 +36,14 @@ public struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
         if (quiet == 0) return true;
         process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         if (!DosProcessCodec.IsMapped(ref this, process)) return false;
-        previousWindow = DosProcessCodec.ReadWindowPointer(ref this, process);
-        DosProcessCodec.WriteWindowPointer(ref this, process, APTR.FromPointer(uint.MaxValue));
+        var record = (Process*)process.Raw;
+        previousWindow = record->WindowPointer;
+        record->WindowPointer = APTR.FromPointer(uint.MaxValue);
         return true;
     }
     public void ExitPathRequesters(APTR process, APTR previousWindow)
     {
-        if (process.IsNotNull) DosProcessCodec.WriteWindowPointer(ref this, process, previousWindow);
+        if (process.IsNotNull) ((Process*)process.Raw)->WindowPointer = previousWindow;
     }
     public BPTR LockPathDirectory(APTR name)
     {
@@ -51,7 +52,7 @@ public struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
         var directory = PublicShellPathVectors.Lock(Dos, name, -2);
         var valid = directory.IsNotNull && PublicShellPathVectors.Examine(Dos, directory, info) != 0;
         var error = GetPathError();
-        if (valid && DosFileInfoBlockCodec.ReadDirEntryType(ref this, info) <= 0)
+        if (valid && ((FileInfoBlock*)info.Raw)->DirEntryType <= 0)
         { valid = false; error = (int)DOS.Error.ObjectWrongType; }
         Free(info, FileInfoBlock.SizeInBytes);
         if (!valid && directory.IsNotNull) { PublicShellPathVectors.UnLock(Dos, directory); directory = BPTR.Null; }
@@ -67,11 +68,12 @@ public struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
         length = 0;
         var process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         if (cli.IsNull || process.IsNull ||
-            DosProcessCodec.ReadCommandLineInterface(ref this, process).Address != cli ||
+            ((Process*)process.Raw)->CommandLineInterface.Address != cli ||
             buffer.IsNull || capacity == 0 || capacity > int.MaxValue || !IsMapped(buffer, capacity))
         { SetPathError((int)DOS.Error.ObjectWrongType); return false; }
         if (PublicShellPathVectors.GetCurrentDirName(Dos, buffer, (int)capacity) == 0) return false;
-        while (length < capacity && ReadUInt8(buffer, (int)length) != 0) length++;
+        var text = (byte*)buffer.Raw;
+        while (length < capacity && text[length] != 0) length++;
         if (length == capacity) { SetPathError((int)DOS.Error.BufferOverflow); return false; }
         SetPathError(0);
         return true;
@@ -82,9 +84,9 @@ public struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
     {
         var process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         if (cli.IsNull || process.IsNull ||
-            DosProcessCodec.ReadCommandLineInterface(ref this, process).Address != cli ||
+            ((Process*)process.Raw)->CommandLineInterface.Address != cli ||
             path.IsNull || length == 0 || length > 65_535 ||
-            !IsMapped(path, length + 1) || ReadUInt8(path, (int)length) != 0)
+            !IsMapped(path, length + 1) || ((byte*)path.Raw)[length] != 0)
         { SetPathError((int)DOS.Error.ObjectWrongType); return false; }
         var directory = LockPathDirectory(path);
         if (directory.IsNull) return false;
@@ -115,7 +117,7 @@ public struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
             !DosCommandLineInterfaceCodec.IsMapped(ref this, cli) ||
             !TryEnterPathRequesters(quiet, out var process, out var previousWindow))
         { SetPathError((int)DOS.Error.ObjectWrongType); return false; }
-        var path = new ShellCommandPathCursor(DosCommandLineInterfaceCodec.ReadCommandDirectory(ref this, cli));
+        var path = new ShellCommandPathCursor(((CommandLineInterface*)cli.Raw)->CommandDirectory);
         var wroteHeader = WriteLiteral(output, "Current_directory\n");
         var error = wroteHeader ? 0 : GetPathError();
         if (!wroteHeader && error == 0) error = (int)DOS.Error.ObjectWrongType;
@@ -136,11 +138,12 @@ public struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
                 if (named)
                 {
                     var length = 0u;
-                    while (length < capacity && ReadUInt8(buffer, (int)length) != 0) length++;
+                    var text = (byte*)buffer.Raw;
+                    while (length < capacity && text[length] != 0) length++;
                     if (length == capacity) error = (int)DOS.Error.BufferOverflow;
                     else
                     {
-                        WriteUInt8(buffer, (int)length, (byte)'\n');
+                        text[length] = (byte)'\n';
                         written = PublicShellPathVectors.Write(Dos, output, buffer, (int)(length + 1)) == (int)(length + 1);
                         error = written ? 0 : GetPathError();
                     }
@@ -163,7 +166,8 @@ public struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
     {
         var address = APTR.FromPointer(CString.ToUInt32(text));
         var length = 0;
-        while (ReadUInt8(address, length) != 0) length++;
+        var bytes = (byte*)address.Raw;
+        while (bytes[length] != 0) length++;
         return PublicShellPathVectors.Write(Dos, output, address, length) == length;
     }
     public bool IsMapped(APTR address, uint size) => address.IsNotNull && address.Raw <= uint.MaxValue - size;
