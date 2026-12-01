@@ -27,19 +27,24 @@ class ShellStackGateTests(unittest.TestCase):
     def test_relocates_gate_and_original_code_for_multiple_load_addresses(self):
         result = stack_gate.wrap(input_hunk())
         total = word(result, 28) * 4
-        gate_length = total - 12
-        self.assertEqual(0, gate_length % 4)
         self.assertEqual(0x6000002a, word(result, 32))
         self.assertEqual(0x43534846, word(result, 36))
         self.assertEqual(1, word(result, 40))
         self.assertEqual(hashlib.sha256(input_hunk()).digest(), result[44:76])
         self.assertEqual(total, word(result, 20) * 4)
+        self.assertEqual(0, (32 + total) % 512)
         self.assertEqual(0x3ec, word(result, 32 + total))
         count = word(result, 36 + total)
         self.assertEqual(4, count)
         offsets = [word(result, 44 + total + i * 4) for i in range(count)]
+        gate_length = offsets[2]
+        self.assertEqual(0, gate_length % 4)
         self.assertEqual([gate_length, gate_length + 8], offsets[2:])
         self.assertEqual(0x4e714e71, word(result, 32 + gate_length + 4))
+        padding = result[32 + gate_length + 12:32 + total]
+        self.assertTrue(padding)
+        self.assertLess(len(padding), 512)
+        self.assertEqual(bytes(len(padding)), padding)
         for address in (0x10000, 0x340000):
             memory = bytearray(result[32:32 + total])
             for site in offsets:
@@ -67,8 +72,8 @@ class ShellStackGateTests(unittest.TestCase):
                 bytes(size) + relocs + struct.pack('>I', 0x3f2))
         result = stack_gate.wrap(hunk)
         new_size = word(result, 28) * 4
-        gate_size = new_size - size
         offsets, compact = stack_gate.read_relocations(result, 32 + new_size)
+        gate_size = offsets[2]
         self.assertTrue(compact)
         self.assertEqual([offset + gate_size for offset in [*short, regular]], offsets[2:])
         self.assertEqual(0x3ec, word(result, len(result) - 28))

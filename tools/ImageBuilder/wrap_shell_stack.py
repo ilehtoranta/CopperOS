@@ -141,6 +141,9 @@ def wrap(hunk):
     for off in offsets:
         put32(original, off, u32(original, off) + len(gate))
     code = gate + original
+    # Keep the relocation stream at a floppy block boundary. Stock DOS can
+    # otherwise spend more time loading the smaller layout from a floppy.
+    code += bytes((-(32 + len(code))) % 512)
     relocs = targets + [off + len(gate) for off in offsets]
     header = struct.pack('>8I', 0x3f3, 0, 1, 0, 0, len(code) // 4, 0x3e9, len(code) // 4)
     return header + code + write_relocations(relocs, prefer_short) + struct.pack('>I', 0x3f2)
