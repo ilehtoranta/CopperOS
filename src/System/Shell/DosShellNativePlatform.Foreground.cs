@@ -68,7 +68,9 @@ public partial struct DosShellNativePlatform
     private unsafe void FinishNativeReader(APTR cli, APTR frame)
     {
         var dos = CreateDos();
-        if (!ShellScriptFrameCodec.TryRead(ref this, frame, out var stored)) return;
+        var state = ShellScriptFrameCodec.GetValidatedNativeState(ref this, frame);
+        if (state == null) return;
+        var flags = state->Flags;
         var commandLine = (CommandLineInterface*)cli.Raw;
         var currentInput = commandLine->CurrentInput;
         var standardInput = commandLine->StandardInput;
@@ -79,9 +81,9 @@ public partial struct DosShellNativePlatform
         // owner to close; Execute can instead close it and adopt a new reader.
         if (!borrowedInput)
             commandLine->CurrentInput = standardInput;
-        var ended = (stored.Flags & (ShellScriptFrameFlags.EndRequested |
+        var ended = (flags & (ShellScriptFrameFlags.EndRequested |
             ShellScriptFrameFlags.Interactive)) != 0;
-        if ((stored.Flags & ShellScriptFrameFlags.EndRequested) != 0)
+        if ((flags & ShellScriptFrameFlags.EndRequested) != 0)
             _ = ShellProcessState.TryRequestEnd(ref this, cli);
         commandLine->Interactive = !ended && FileIsInteractive(standardInput) != 0 ? -1 : 0;
         _ = ShellCliState.TryClearCommandFile(ref dos, cli);

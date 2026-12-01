@@ -148,6 +148,17 @@ public static class ShellScriptFrameCodec
     }
 
 #if COPPEROS_NATIVE_SHELL
+    internal struct RunnerStatus
+    {
+        public APTR PendingCommand;
+        public ShellScriptFrameFlags Flags;
+        public ShellScriptPromptExpansionPhase PromptPhase;
+        public ShellScriptDeferredCommandKind DeferredKind;
+        public uint CurrentLine;
+        public APTR KeyTemplate;
+        public uint KeyTemplateLength;
+    }
+
     [StructLayout(LayoutKind.Sequential, Pack = 2, Size = (int)Size)]
     private struct FrameRecord
     {
@@ -157,6 +168,30 @@ public static class ShellScriptFrameCodec
     }
 
     private static unsafe FrameRecord* GetRecord(APTR frame) => (FrameRecord*)frame.Raw;
+
+    // Read fields immediately. Take a snapshot of values needed across DOS calls.
+    internal static unsafe ShellScriptFrameState* GetValidatedNativeState<TMemory>(
+        ref TMemory memory, APTR frame) where TMemory : struct, IAmigaGuestMemory =>
+        ValidateFrame(ref memory, frame) ? &GetRecord(frame)->State : null;
+
+    internal static unsafe bool TryReadRunnerStatus<TMemory>(ref TMemory memory, APTR frame,
+        out RunnerStatus status) where TMemory : struct, IAmigaGuestMemory
+    {
+        var state = GetValidatedNativeState(ref memory, frame);
+        if (state == null)
+        {
+            status = default;
+            return false;
+        }
+        status.PendingCommand = state->PendingCommand;
+        status.Flags = state->Flags;
+        status.PromptPhase = state->PromptExpansion.Phase;
+        status.DeferredKind = state->DeferredCommand.Kind;
+        status.CurrentLine = state->CurrentLine;
+        status.KeyTemplate = state->ScriptKeyTemplate;
+        status.KeyTemplateLength = state->ScriptKeyTemplateLength;
+        return true;
+    }
 #else
     private const int InputOffset = 16;
     private const int DirectoryOffset = 28;

@@ -142,21 +142,24 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			ShellFrameResources.Release(ref this, frame) &&
 			ReleaseRunner(runner);
 	}
-	private bool ReleaseFrameContinuations(APTR frame)
+	private unsafe bool ReleaseFrameContinuations(APTR frame)
 	{
-		if (!ShellScriptFrameCodec.TryRead(ref this, frame, out var value)) return false;
-		if (value.PendingCommand.IsNotNull)
+		var state = ShellScriptFrameCodec.GetValidatedNativeState(ref this, frame);
+		if (state == null) return false;
+		var cli = state->Cli;
+		var pending = state->PendingCommand;
+		if (pending.IsNotNull)
 		{
-			if (!PublicShellContinuationCore.Poll(ref this, value.Cli, value.PendingCommand,
+			if (!PublicShellContinuationCore.Poll(ref this, cli, pending,
 				out var publicOwner, out _, out _, out _)) return false;
 			if (publicOwner)
 			{
-				if (!PublicShellContinuationCore.Detach(ref this, value.Cli, value.PendingCommand) ||
+				if (!PublicShellContinuationCore.Detach(ref this, cli, pending) ||
 					!ShellScriptFrameCodec.TrySetPendingCommand(ref this, frame, APTR.Null, 0, 0)) return false;
 			}
 			else return false;
 		}
-		return PublicShellContinuationCore.DetachFrame(ref this, value.Cli, frame);
+		return PublicShellContinuationCore.DetachFrame(ref this, cli, frame);
 	}
 	/// <summary>Aborts the current Shell-owned runner and releases its resources.</summary>
 	public unsafe bool AbortScriptExecution(APTR cli)
@@ -862,14 +865,13 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = CreateDos();
 		if (cli.IsNull || dos.CurrentDosTask.IsNull) return false;
 		var stored = FindRunnerRecord(cli, out var runner);
-		if (stored == null || !ShellScriptFrameCodec.TryRead(ref this, stored->Frame,
+		if (stored == null || !ShellScriptFrameCodec.TryReadRunnerStatus(ref this, stored->Frame,
 				out var frameState) || frameState.PendingCommand.IsNull) return false;
 		var prompt = stored->PromptTemplate;
 		var capturePathLength = stored->PromptCapturePathLength;
 		if (!ShellRunnerBuffers.ReleaseInactivePrompt(ref this, runner,
 			ref prompt, ref capturePathLength, stored->PromptCaptureInput,
-			frameState.Flags, frameState.PromptExpansion.Phase,
-			frameState.DeferredCommand.Kind)) return false;
+			frameState.Flags, frameState.PromptPhase, frameState.DeferredKind)) return false;
 		return PublicShellContinuationCore.Poll(ref this, cli, frameState.PendingCommand,
 			out var found, out _, out _, out _) && found;
 	}
@@ -878,9 +880,12 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	{
 		if (cli.IsNull) return false;
 		var stored = FindRunnerRecord(cli, out _);
-		if (stored == null || !ShellScriptFrameCodec.TryRead(ref this, stored->Frame, out var frame) ||
-			frame.PendingCommand.IsNull ||
-			!PublicShellContinuationCore.Poll(ref this, cli, frame.PendingCommand,
+		if (stored == null) return false;
+		var state = ShellScriptFrameCodec.GetValidatedNativeState(ref this, stored->Frame);
+		if (state == null) return false;
+		var pending = state->PendingCommand;
+		if (pending.IsNull ||
+			!PublicShellContinuationCore.Poll(ref this, cli, pending,
 				out var publicOwner, out _, out _, out _)) return false;
 		if (publicOwner)
 		{
@@ -892,7 +897,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			var delay = 1u;
 			while (true)
 			{
-				if (!PublicShellContinuationCore.Poll(ref this, cli, frame.PendingCommand,
+				if (!PublicShellContinuationCore.Poll(ref this, cli, pending,
 					out var found, out var status, out _, out _) || !found) { ok = false; break; }
 				if (status == ShellProcessContinuationState.Completed ||
 					(timeoutTicks != uint.MaxValue && elapsed >= timeoutTicks)) break;
@@ -920,7 +925,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		result = (int)ShellCommandResult.Error;
 		if (!ShellScriptRunnerCodec.TryRead(ref dos, runner,
 			out var stored)) return ShellScriptExecutionStatus.Failed;
-		if (!ShellScriptFrameCodec.TryRead(ref this, stored.Frame,
+		if (!ShellScriptFrameCodec.TryReadRunnerStatus(ref this, stored.Frame,
 			out var initialFrame))
 		{
 			ReleaseBoundRunner(runner, stored.Cli, stored.Frame);
@@ -928,11 +933,11 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		}
 		if (!ShellRunnerBuffers.ReleaseInactiveKey(ref this, runner, stored.Frame,
 			ref stored.ScriptKeyTemplate, stored.ScriptKeyTemplateLength, initialFrame.CurrentLine,
-			initialFrame.ScriptKeyTemplate, initialFrame.ScriptKeyTemplateLength) ||
+			initialFrame.KeyTemplate, initialFrame.KeyTemplateLength) ||
 			!ShellRunnerBuffers.ReleaseInactivePrompt(ref this, runner,
 				ref stored.PromptTemplate, ref stored.PromptCapturePathLength,
-				stored.PromptCaptureInput, initialFrame.Flags, initialFrame.PromptExpansion.Phase,
-				initialFrame.DeferredCommand.Kind))
+				stored.PromptCaptureInput, initialFrame.Flags, initialFrame.PromptPhase,
+				initialFrame.DeferredKind))
 		{
 			ReleaseBoundRunner(runner, stored.Cli, stored.Frame);
 			return ShellScriptExecutionStatus.Failed;
@@ -987,7 +992,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
             }
             run = ShellScriptEngine.Run(ref this, stored.Frame, in workspace, ScriptMaximumSteps);
             if (run.Status == ShellScriptStepStatus.StepLimit &&
-                ShellScriptFrameCodec.TryRead(ref this, stored.Frame, out initialFrame))
+                ShellScriptFrameCodec.TryReadRunnerStatus(ref this, stored.Frame, out initialFrame))
             {
                 var live = (ShellScriptRunnerRecord*)runner.Raw;
                 stored.PromptTemplate = live->PromptTemplate;
@@ -995,11 +1000,11 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
                 stored.PromptCapturePathLength = live->PromptCapturePathLength;
                 if (!ShellRunnerBuffers.ReleaseInactivePrompt(ref this, runner,
                     ref stored.PromptTemplate, ref stored.PromptCapturePathLength,
-                    stored.PromptCaptureInput, initialFrame.Flags, initialFrame.PromptExpansion.Phase,
-                    initialFrame.DeferredCommand.Kind) ||
+                    stored.PromptCaptureInput, initialFrame.Flags, initialFrame.PromptPhase,
+                    initialFrame.DeferredKind) ||
                     !ShellRunnerBuffers.ReleaseInactiveKey(ref this, runner, stored.Frame,
                     ref stored.ScriptKeyTemplate, stored.ScriptKeyTemplateLength, initialFrame.CurrentLine,
-                    initialFrame.ScriptKeyTemplate, initialFrame.ScriptKeyTemplateLength))
+                    initialFrame.KeyTemplate, initialFrame.KeyTemplateLength))
                 {
                     ReleaseBoundRunner(runner, stored.Cli, stored.Frame);
                     return ShellScriptExecutionStatus.Failed;
@@ -1779,11 +1784,14 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var reader = input;
 		var shellCommandReader = false;
 		var stored = FindRunnerRecord(cli, out _);
-		if (stored != null && ShellScriptFrameCodec.TryRead(ref this, stored->Frame, out var frame) &&
-			input == frame.Input)
+		if (stored != null)
 		{
-			reader = stored->Input;
-			shellCommandReader = stored->InputOwned == 2;
+			var state = ShellScriptFrameCodec.GetValidatedNativeState(ref this, stored->Frame);
+			if (state != null && input == state->Input)
+			{
+				reader = stored->Input;
+				shellCommandReader = stored->InputOwned == 2;
+			}
 		}
 		lineLength = 0;
 		nextLine = currentLine;
