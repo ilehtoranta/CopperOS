@@ -37,7 +37,7 @@ public struct ShellCommandPathCursor
 }
 
 /// <summary>Operations on the public DOS CLI command-path lock list.</summary>
-public static class ShellCommandPath
+public static unsafe class ShellCommandPath
 {
     /// <summary>
     /// Returns the next node and directory lock without taking ownership of
@@ -50,7 +50,11 @@ public static class ShellCommandPath
         directory = BPTR.Null;
         var address = MappedNodeAddress(ref memory, node);
         if (address.IsNull) return false;
-#if COPPEROS_PACKAGED_SDK
+#if COPPEROS_NATIVE_SHELL
+        var entry = (PathLock*)address.Raw;
+        next = entry->Next;
+        directory = entry->Lock;
+#elif COPPEROS_PACKAGED_SDK
         var entry = DosPathLockCodec.Read(ref memory, address);
         next = entry.Next;
         directory = entry.Lock;
@@ -64,10 +68,17 @@ public static class ShellCommandPath
     private static APTR MappedNodeAddress<TMemory>(ref TMemory memory, BPTR node)
         where TMemory : struct, IAmigaGuestMemory
     {
+#if COPPEROS_NATIVE_SHELL
+        // A valid BPTR already supplies the four-byte alignment of PathLock.
+        if (node.IsNull || node.Raw > ((uint.MaxValue - PathLock.Size) >> 2)) return APTR.Null;
+        var address = node.Address;
+        return memory.IsMapped(address, PathLock.Size) ? address : APTR.Null;
+#else
         if (node.Raw > (uint.MaxValue >> 2)) return APTR.Null;
         var address = node.Address;
         return address.Raw <= uint.MaxValue - PathLock.Size &&
             DosPathLockCodec.IsMapped(ref memory, address) ? address : APTR.Null;
+#endif
     }
 
     private static bool TryReadNext<TMemory>(ref TMemory memory, BPTR node, out BPTR next)
@@ -76,7 +87,9 @@ public static class ShellCommandPath
         next = BPTR.Null;
         var address = MappedNodeAddress(ref memory, node);
         if (address.IsNull) return false;
-#if COPPEROS_PACKAGED_SDK
+#if COPPEROS_NATIVE_SHELL
+        next = ((PathLock*)address.Raw)->Next;
+#elif COPPEROS_PACKAGED_SDK
         next = DosPathLockCodec.Read(ref memory, address).Next;
 #else
         next = DosPathLockCodec.ReadNext(ref memory, address);
@@ -124,7 +137,12 @@ public static class ShellCommandPath
         failure = ShellCommandPathFailure.Invalid;
         if (cli.IsNull || operation > PathCommand.OperationRemove ||
             !DosCommandLineInterfaceCodec.IsMapped(ref platform, cli)) return false;
+#if COPPEROS_NATIVE_SHELL
+        var commandLine = (CommandLineInterface*)cli.Raw;
+        var previous = commandLine->CommandDirectory;
+#else
         var previous = DosCommandLineInterfaceCodec.ReadCommandDirectory(ref platform, cli);
+#endif
         if (!Validate(ref platform, previous) || !Validate(ref platform, requested) ||
             !Disjoint(ref platform, previous, requested)) return false;
 
@@ -171,7 +189,11 @@ public static class ShellCommandPath
                 source = next;
             }
         }
+#if COPPEROS_NATIVE_SHELL
+        commandLine->CommandDirectory = candidate;
+#else
         DosCommandLineInterfaceCodec.WriteCommandDirectory(ref platform, cli, candidate);
+#endif
         ReleaseValidated(ref platform, previous);
         failure = ShellCommandPathFailure.None;
         return true;
@@ -199,11 +221,18 @@ public static class ShellCommandPath
         var head = BPTR.Null;
         var tail = APTR.Null;
         uint position = 0;
+#if COPPEROS_NATIVE_SHELL
+        var packed = (byte*)paths.Raw;
+#endif
         var error = 0;
         for (var index = 0u; index < count; index++)
         {
             var name = APTR.FromPointer(paths.Raw + position);
+#if COPPEROS_NATIVE_SHELL
+            while (packed[position++] != 0) { }
+#else
             while (platform.ReadUInt8(paths, unchecked((int)position++)) != 0) { }
+#endif
             var directory = platform.LockPathDirectory(name);
             if (directory.IsNull)
             {
@@ -239,11 +268,18 @@ public static class ShellCommandPath
         uint bytes, uint count) where TPlatform : struct, IAmigaGuestMemory
     {
         uint position = 0;
+#if COPPEROS_NATIVE_SHELL
+        var packed = (byte*)paths.Raw;
+#endif
         for (var index = 0u; index < count; index++)
         {
             var start = position;
+#if COPPEROS_NATIVE_SHELL
+            while (position < bytes && packed[position] != 0) position++;
+#else
             while (position < bytes && platform.ReadUInt8(paths, unchecked((int)position)) != 0)
                 position++;
+#endif
             if (position == start || position == bytes) return false;
             position++;
         }
@@ -334,12 +370,20 @@ public static class ShellCommandPath
             platform.ReleasePathLock(directory);
             return false;
         }
+#if COPPEROS_NATIVE_SHELL
+        var entry = (PathLock*)node.Raw;
+        entry->Next = BPTR.Null;
+        entry->Lock = directory;
+#else
         DosPathLockCodec.Write(ref platform, node, new PathLock { Next = BPTR.Null, Lock = directory });
+#endif
         var link = BPTR.FromAddress(node);
         if (tail.IsNull) head = link;
         else
         {
-#if COPPEROS_PACKAGED_SDK
+#if COPPEROS_NATIVE_SHELL
+            ((PathLock*)tail.Raw)->Next = link;
+#elif COPPEROS_PACKAGED_SDK
             var entry = DosPathLockCodec.Read(ref platform, tail);
             entry.Next = link;
             DosPathLockCodec.Write(ref platform, tail, in entry);
@@ -365,9 +409,16 @@ public static class ShellCommandPath
         while (cursor.IsNotNull)
         {
             var node = cursor.Address;
-            var value = DosPathLockCodec.Read(ref platform, node);
-            cursor = value.Next;
-            platform.ReleasePathLock(value.Lock);
+#if COPPEROS_NATIVE_SHELL
+            var entry = (PathLock*)node.Raw;
+            cursor = entry->Next;
+            var directory = entry->Lock;
+#else
+            var entry = DosPathLockCodec.Read(ref platform, node);
+            cursor = entry.Next;
+            var directory = entry.Lock;
+#endif
+            platform.ReleasePathLock(directory);
             platform.FreePathNode(node);
         }
     }

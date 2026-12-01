@@ -73,10 +73,11 @@ internal static class PublicShellCommandLookup
         }
         if (result.Kind != ShellScriptLookupKind.NotFound) return true;
 
+        var pathMemory = new PublicShellPathPlatform(dos);
         var path = new ShellCommandPathCursor(((CommandLineInterface*)cli.Raw)->CommandDirectory);
         while (path.Current.IsNotNull)
         {
-            if (!ShellCommandPath.TryAdvance(ref memory, ref path, out var directory))
+            if (!ShellCommandPath.TryAdvance(ref pathMemory, ref path, out var directory))
             {
                 result.Kind = ShellScriptLookupKind.Malformed;
                 PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
