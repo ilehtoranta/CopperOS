@@ -92,6 +92,45 @@ public sealed class ShellGuestMemoryParserTests
     }
 
     [Fact]
+    public void Runner_arguments_are_counted_and_source_paths_require_a_mapped_terminator()
+    {
+        var memory = new PathMemory();
+        var record = new APTR(256);
+        var workspace = new APTR(8192);
+        var lastByte = new APTR((uint)memory.Memory.Bytes.Length - 1);
+        var value = new ShellScriptRunnerRecord
+        {
+            Cli = new APTR(1024), Frame = new APTR(2048), Input = new BPTR(128), InputOwned = 1,
+            Line = workspace, CommandName = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceName),
+            Token = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceToken),
+            First = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceFirst),
+            Second = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceSecond),
+            Third = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceThird),
+            Fourth = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceFourth),
+            RedirectionCommand = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceRedirection),
+            RedirectionInput = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceInput),
+            RedirectionOutput = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceOutput),
+            RedirectionError = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceError),
+            AliasLine = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceAlias),
+            LookupPath = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceLookup),
+            ScriptTemporaryPath = new APTR(workspace.Raw + ShellScriptRunnerCodec.WorkspaceTemporary),
+            ScriptArguments = lastByte, ScriptArgumentLength = 1,
+            ScriptSourcePath = new APTR(4096), ScriptSourcePathLength = 1,
+            State = ShellScriptRunnerState.Running,
+        };
+        memory.WriteUInt8(lastByte, 0, (byte)'A');
+        memory.WriteUInt8(value.ScriptSourcePath, 0, (byte)'S');
+        Assert.True(ShellScriptRunnerCodec.Initialize(ref memory, record, in value));
+        Assert.True(ShellScriptRunnerCodec.TryRead(ref memory, record, out var stored));
+        Assert.Equal(lastByte, stored.ScriptArguments);
+
+        memory.WriteUInt8(value.ScriptSourcePath, 1, (byte)'!');
+        Assert.False(ShellScriptRunnerCodec.TryRead(ref memory, record, out _));
+        value.ScriptSourcePath = lastByte;
+        Assert.False(ShellScriptRunnerCodec.Initialize(ref memory, record, in value));
+    }
+
+    [Fact]
     public void Frame_owns_and_releases_nested_controls_and_labels_atomically()
     {
         var memory = new PathMemory();

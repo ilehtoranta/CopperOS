@@ -273,10 +273,7 @@ public static partial class ShellScriptRunnerCodec
 		value.RedirectionInput.IsNotNull && value.RedirectionOutput.IsNotNull &&
 		value.RedirectionError.IsNotNull && value.AliasLine.IsNotNull &&
 		value.LookupPath.IsNotNull &&
-		(value.ScriptArgumentLength == 0 ? value.ScriptArguments.IsNull :
-			value.ScriptArguments.IsNotNull && value.ScriptArgumentLength <= 65_535 &&
-			value.ScriptArguments.Raw <= uint.MaxValue - value.ScriptArgumentLength &&
-			memory.IsMapped(value.ScriptArguments, value.ScriptArgumentLength)) &&
+		ValidOwnedText(ref memory, value.ScriptArguments, value.ScriptArgumentLength, 0) &&
 		(value.ScriptKeyTemplateLength == 0 ? true :
 			value.ScriptKeyTemplate.IsNotNull &&
 			value.ScriptKeyTemplateLength < 4096 &&
@@ -293,16 +290,18 @@ public static partial class ShellScriptRunnerCodec
 			? value.PromptCaptureInput.IsNull && value.PromptCapturePathLength == 0 &&
 				(value.InputOwned != 0 || AllowsBorrowedInputWithoutPrompt(ref memory, value.Frame))
 			: memory.IsMapped(value.PromptTemplate, PromptTemplateBytes)) &&
-		(value.ScriptSourcePathLength == 0 ? value.ScriptSourcePath.IsNull :
-			value.ScriptSourcePath.IsNotNull &&
-			value.ScriptSourcePathLength <= 65_535 &&
-			value.ScriptSourcePath.Raw <= uint.MaxValue -
-				value.ScriptSourcePathLength - 1 &&
-			memory.IsMapped(value.ScriptSourcePath,
-				value.ScriptSourcePathLength + 1) &&
-			memory.ReadUInt8(value.ScriptSourcePath,
-				unchecked((int)value.ScriptSourcePathLength)) == 0) &&
+		ValidOwnedText(ref memory, value.ScriptSourcePath, value.ScriptSourcePathLength, 1) &&
 		ValidState(value.State);
+
+	private static bool ValidOwnedText<TMemory>(ref TMemory memory, APTR address,
+		uint length, uint terminatorBytes) where TMemory : struct, IAmigaGuestMemory
+	{
+		if (length == 0) return address.IsNull;
+		if (address.IsNull || length > 65_535) return false;
+		var bytes = length + terminatorBytes;
+		return address.Raw <= uint.MaxValue - bytes && memory.IsMapped(address, bytes) &&
+			(terminatorBytes == 0 || memory.ReadUInt8(address, (int)length) == 0);
+	}
 
 	private static bool ValidTemporaryPath<TMemory>(ref TMemory memory, APTR path, uint length)
 		where TMemory : struct, IAmigaGuestMemory =>
