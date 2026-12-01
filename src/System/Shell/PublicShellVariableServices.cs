@@ -5,7 +5,7 @@ using CopperSharp.Sdk.Amiga;
 namespace CopperOS.Shell;
 
 /// <summary>Uses DOS's process-owned local variables and aliases.</summary>
-internal static class PublicShellVariableServices
+internal static unsafe class PublicShellVariableServices
 {
     private const uint LocalBinary = (uint)(GlobalVariableFlags.LocalOnly | GlobalVariableFlags.BinaryVariable);
     private const uint GlobalBinary = (uint)(GlobalVariableFlags.GlobalOnly | GlobalVariableFlags.BinaryVariable);
@@ -82,7 +82,7 @@ internal static class PublicShellVariableServices
         var error = PublicShellFileServices.GetError(dos);
         if (copied < 0)
         {
-            if (error == (int)DOS.Error.ObjectNotFound) memory.WriteUInt8(destination, 0, 0);
+            if (error == (int)DOS.Error.ObjectNotFound) *(byte*)destination.Raw = 0;
             return false;
         }
         valueLength = unchecked((uint)error);
@@ -112,8 +112,9 @@ internal static class PublicShellVariableServices
             !platform.IsMapped(source, sourceLength) || destination.IsNull || capacity == 0 ||
             capacity > int.MaxValue || destination.Raw > uint.MaxValue - capacity ||
             !platform.IsMapped(destination, capacity)) return Fail(dos, DOS.Error.ObjectWrongType);
+        var sourceBytes = (byte*)source.Raw;
         var tokenLength = 0u;
-        while (tokenLength < sourceLength && !IsSpace(platform.ReadUInt8(source, (int)tokenLength))) tokenLength++;
+        while (tokenLength < sourceLength && !IsSpace(sourceBytes[tokenLength])) tokenLength++;
         if (tokenLength == 0) return true;
         var token = platform.AllocateRunnerMemory(tokenLength + 1);
         if (token.IsNull || token.Raw > uint.MaxValue - tokenLength - 1 ||
@@ -122,8 +123,8 @@ internal static class PublicShellVariableServices
             if (token.IsNotNull) platform.FreeRunnerMemory(token, tokenLength + 1);
             return Fail(dos, DOS.Error.NoFreeStore);
         }
-        for (var i = 0u; i < tokenLength; i++) platform.WriteUInt8(token, (int)i, platform.ReadUInt8(source, (int)i));
-        platform.WriteUInt8(token, (int)tokenLength, 0);
+        global::Amiga.Exec.CopyMem(source, token, tokenLength);
+        ((byte*)token.Raw)[tokenLength] = 0;
         var previousError = PublicShellFileServices.GetError(dos);
         var entry = PublicShellVariableVectors.FindVar(dos, token, (uint)LocalVariableType.Alias);
         platform.FreeRunnerMemory(token, tokenLength + 1);
@@ -133,29 +134,26 @@ internal static class PublicShellVariableServices
             return true;
         }
         if (!DosLocalVarCodec.IsMapped(ref platform, entry)) return Fail(dos, DOS.Error.ObjectWrongType);
-#if COPPEROS_PACKAGED_SDK
-        var variable = DosLocalVarCodec.Read(ref platform, entry);
-        var value = variable.Value;
-        var length = variable.Length;
-#else
-        var value = DosLocalVarCodec.ReadValue(ref platform, entry);
-        var length = DosLocalVarCodec.ReadLength(ref platform, entry);
-#endif
+        var variable = (LocalVar*)entry.Raw;
+        var value = variable->Value;
+        var length = variable->Length;
         if (length > int.MaxValue || (length != 0 &&
             (value.IsNull || value.Raw > uint.MaxValue - length ||
              !platform.IsMapped(value, length)))) return Fail(dos, DOS.Error.ObjectWrongType);
         var remainder = tokenLength;
-        while (remainder < sourceLength && IsSpace(platform.ReadUInt8(source, (int)remainder))) remainder++;
+        while (remainder < sourceLength && IsSpace(sourceBytes[remainder])) remainder++;
         var tail = APTR.FromPointer(source.Raw + remainder);
         var tailLength = sourceLength - remainder;
+        var valueBytes = (byte*)value.Raw;
+        var destinationBytes = (byte*)destination.Raw;
         var cursor = 0u;
         var substituted = false;
         for (var position = 0u; position < length;)
         {
-            var ch = platform.ReadUInt8(value, (int)position);
+            var ch = valueBytes[position];
             if (ch == (byte)'*' && position + 1 < length)
             {
-                if (!Append(ref platform, dos, APTR.FromPointer(value.Raw + position), 2,
+                if (!Append(dos, APTR.FromPointer(value.Raw + position), 2,
                     destination, capacity, ref cursor)) return false;
                 position += 2;
                 continue;
@@ -163,37 +161,38 @@ internal static class PublicShellVariableServices
             if (ch == (byte)'[')
             {
                 var end = position + 1;
-                while (end < length && IsSpace(platform.ReadUInt8(value, (int)end))) end++;
-                if (end < length && platform.ReadUInt8(value, (int)end) == (byte)']')
+                while (end < length && IsSpace(valueBytes[end])) end++;
+                if (end < length && valueBytes[end] == (byte)']')
                 {
-                    if (!Append(ref platform, dos, tail, tailLength, destination, capacity, ref cursor)) return false;
+                    if (!Append(dos, tail, tailLength, destination, capacity, ref cursor)) return false;
                     substituted = true;
                     position = end + 1;
                     continue;
                 }
             }
             if (cursor + 1 >= capacity) return Fail(dos, DOS.Error.BufferOverflow);
-            platform.WriteUInt8(destination, (int)cursor++, ch);
+            destinationBytes[cursor++] = ch;
             position++;
         }
         if (!substituted && tailLength != 0)
         {
             if (cursor + 1 >= capacity) return Fail(dos, DOS.Error.BufferOverflow);
-            platform.WriteUInt8(destination, (int)cursor++, (byte)' ');
-            if (!Append(ref platform, dos, tail, tailLength, destination, capacity, ref cursor)) return false;
+            destinationBytes[cursor++] = (byte)' ';
+            if (!Append(dos, tail, tailLength, destination, capacity, ref cursor)) return false;
         }
-        platform.WriteUInt8(destination, (int)cursor, 0);
+        destinationBytes[cursor] = 0;
         expanded = 1; expandedLength = cursor;
         PublicShellFileServices.SetError(dos, DOS.Error.None);
         return true;
     }
 
-    private static bool Append<TMemory>(ref TMemory memory, APTR dos, APTR source, uint length,
-        APTR destination, uint capacity, ref uint cursor) where TMemory : struct, IAmigaGuestMemory
+    private static bool Append(APTR dos, APTR source, uint length,
+        APTR destination, uint capacity, ref uint cursor)
     {
         if (cursor >= capacity || length >= capacity - cursor) return Fail(dos, DOS.Error.BufferOverflow);
-        for (var i = 0u; i < length; i++)
-            memory.WriteUInt8(destination, (int)(cursor + i), memory.ReadUInt8(source, (int)i));
+        var bytes = (byte*)source.Raw;
+        var output = (byte*)destination.Raw + cursor;
+        for (var i = 0u; i < length; i++) output[i] = bytes[i];
         cursor += length;
         return true;
     }
@@ -206,7 +205,7 @@ internal static class PublicShellVariableServices
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         return cli.IsNotNull && task.IsNotNull && DosProcessCodec.IsMapped(ref memory, task) &&
             DosCommandLineInterfaceCodec.IsMapped(ref memory, cli) &&
-            DosProcessCodec.ReadCommandLineInterface(ref memory, task).Address == cli;
+            ((Process*)task.Raw)->CommandLineInterface.Address == cli;
     }
 
     private static bool ValidString<TMemory>(ref TMemory memory, APTR text, uint length, bool emptyAllowed)
@@ -215,7 +214,7 @@ internal static class PublicShellVariableServices
         if (text.IsNull) return emptyAllowed && length == 0;
         return (emptyAllowed || length != 0) && length <= int.MaxValue &&
             text.Raw <= uint.MaxValue - length - 1 && memory.IsMapped(text, length + 1) &&
-            memory.ReadUInt8(text, (int)length) == 0;
+            ((byte*)text.Raw)[length] == 0;
     }
 
     private static bool Fail(APTR dos, DOS.Error error)
