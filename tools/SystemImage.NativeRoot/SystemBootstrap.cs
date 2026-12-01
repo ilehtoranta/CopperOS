@@ -16,19 +16,20 @@ public static class SystemBootstrap
     internal const uint DirectShellMarker = 0x434F5348;
 
     [M68kExport("copperos.system.shell-entry")]
-    public static uint ShellEntry()
+    public static unsafe uint ShellEntry()
     {
-        var memory = new CopperSharpNativeDosPlatform();
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        if (task.IsNull) return 20;
         if (PublicShellWorkerStartup.TryRun(task, out var workerResult)) return workerResult;
-        if (APTR.ReadUInt32(task, ExecLayout.Task.UserData) == DirectShellMarker)
+        var process = (Process*)task.Raw;
+        if (process->Task.UserData.Raw == DirectShellMarker)
         {
-            APTR.WriteUInt32(task, ExecLayout.Task.UserData, 0);
-            var cli = DosProcessCodec.ReadCommandLineInterface(ref memory, task).Address;
+            process->Task.UserData = APTR.Null;
+            var cli = process->CommandLineInterface.Address;
             var shell = new DosShellNativePlatform(APTR.Null);
             if (!shell.TryUpdateCommandPath(cli, Text("C:"), 3, 1,
                 PathCommand.OperationAdd, 1)) return 20;
-            return DosShellNativeChildCore.RunFromInitializedCli();
+            return DosShellNativeChildCore.RunFromInitializedCli(task, cli, false);
         }
         return DosShellPacketStartup.Run(task);
     }

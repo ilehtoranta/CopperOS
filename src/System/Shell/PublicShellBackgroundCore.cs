@@ -65,8 +65,9 @@ internal static class PublicShellBackgroundCore
         }
         var memory = new CopperSharpNativeDosPlatform();
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        var process = (Process*)task.Raw;
         if (cli.IsNull || task.IsNull || !DosProcessCodec.IsMapped(ref memory, task) ||
-            DosProcessCodec.ReadCommandLineInterface(ref memory, task).Address != cli ||
+            process->CommandLineInterface.Address != cli ||
             (ownedStreams & ~7u) != 0 || command.IsNull || length > 65535 || command.Raw > uint.MaxValue - length ||
             (length != 0 && !memory.IsMapped(command, length)))
         {
@@ -98,7 +99,7 @@ internal static class PublicShellBackgroundCore
         // An explicit NIL: is passed on; otherwise the child gets a separate
         // console or NIL: handle instead of the caller's standard output.
         var standardOutput = ((CommandLineInterface*)cli.Raw)->StandardOutput;
-        var console = ((Process*)task.Raw)->ConsoleTask;
+        var console = process->ConsoleTask;
         var ownsOutput = (ownedStreams & 2) != 0;
         var nilOutput = ownsOutput && output.IsNotNull &&
             DosFileHandleCodec.IsMapped(ref memory, output.Address) &&
@@ -218,7 +219,8 @@ internal static class PublicShellBackgroundCore
         var child = CreateChild(dos, TagItem.AddressOf(ref tags.Entry), childDirectory, out failure);
         if (child.IsNull) goto releaseContinuation;
         if (owner.IsNotNull) PublicShellTaskIdentity.Attach(child, reservation);
-        var childCli = DosProcessCodec.ReadCommandLineInterface(ref memory, child).Address;
+        var childProcess = (Process*)child.Raw;
+        var childCli = childProcess->CommandLineInterface.Address;
         if (childCli.IsNotNull)
         {
             if (stackPresent != 0)
@@ -226,14 +228,14 @@ internal static class PublicShellBackgroundCore
             ((CommandLineInterface*)childCli.Raw)->Interactive = 0;
             ((CommandLineInterface*)childCli.Raw)->Background = -1;
         }
-        var number = ((Process*)child.Raw)->TaskNumber;
+        var number = childProcess->TaskNumber;
         if (output.IsNotNull && number > 0)
             WriteNotice(dos, output, APTR.FromPointer(message.Raw + HeaderBytes + length + 1),
                 unchecked((uint)number));
         if (closeLauncherOutput) _ = PublicShellFileServices.Close(dos, output);
         // The child waits on its own public message port until all fields are
         // initialized. It owns and frees the message after executing the line.
-        global::Amiga.Exec.PutMsg(DosProcessCodec.MessagePortAddress(child), message);
+        global::Amiga.Exec.PutMsg(APTR.FromPointer((uint)&childProcess->MessagePort), message);
         PublicShellFileServices.SetError(dos, DOS.Error.None);
         global::Amiga.Exec.CloseLibrary(dos);
         return true;
@@ -274,10 +276,10 @@ internal static class PublicShellBackgroundCore
     [return: M68kRegister(M68kRegister.D0)]
     public static unsafe uint Worker()
     {
-        var memory = new CopperSharpNativeDosPlatform();
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        var process = (Process*)task.Raw;
         if (task.IsNull) return 20;
-        var port = DosProcessCodec.MessagePortAddress(task);
+        var port = APTR.FromPointer((uint)&process->MessagePort);
         _ = global::Amiga.Exec.WaitPort(port);
         var message = global::Amiga.Exec.GetMsg(port);
         if (message.IsNull) return 20;
@@ -288,8 +290,8 @@ internal static class PublicShellBackgroundCore
         var owner = startup->Owner;
         var directoryOffset = startup->DirectoryOffset;
         var leases = startup->Leases;
-        var cli = DosProcessCodec.ReadCommandLineInterface(ref memory, task).Address;
-        ((Process*)task.Raw)->CurrentError = error;
+        var cli = process->CommandLineInterface.Address;
+        process->CurrentError = error;
         var shell = new DosShellNativePlatform(APTR.Null);
         var result = (int)ShellCommandResult.Error;
         var continuationError = 0;

@@ -12,10 +12,9 @@ namespace CopperOS.Shell.Dos;
 /// </summary>
 internal static class DosShellNativeChildCore
 {
-	private const uint MaximumFromLength = 255;
 	private const uint MaximumArgumentLength = 65_535;
 
-	public static uint RunFromCurrentTask()
+	public static unsafe uint RunFromCurrentTask()
 	{
 		// Exec creates the task with cleared saved registers, including A6.
 		// FindTask uses the public Exec base and the runner owns its state.
@@ -23,10 +22,9 @@ internal static class DosShellNativeChildCore
 		var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
 		if (!DosProcessCodec.IsMapped(ref dos, task))
 			return unchecked((uint)ShellCommandResult.Error);
-		var cli = DosProcessCodec.ReadCommandLineInterface(ref dos, task).Address;
+		var cli = ((Process*)task.Raw)->CommandLineInterface.Address;
 		if (!DosCommandLineInterfaceCodec.IsMapped(ref dos, cli))
-			return Complete(ref dos, task, unchecked((uint)
-				ShellCommandResult.Error));
+			return unchecked((uint)ShellCommandResult.Error);
 		return RunInstalled(ref dos, task, cli, false, false);
 	}
 
@@ -34,15 +32,9 @@ internal static class DosShellNativeChildCore
 	/// Runs the shared Shell against an already initialized public CLI input.
 	/// Packet startup and stream ownership remain the caller's responsibility.
 	/// </summary>
-	public static uint RunFromInitializedCli(bool resumeStandardInput = false)
+	public static uint RunFromInitializedCli(APTR task, APTR cli, bool resumeStandardInput)
 	{
 		var dos = new CopperSharpNativeDosPlatform();
-		var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
-		if (!DosProcessCodec.IsMapped(ref dos, task))
-			return unchecked((uint)ShellCommandResult.Error);
-		var cli = DosProcessCodec.ReadCommandLineInterface(ref dos, task).Address;
-		if (!DosCommandLineInterfaceCodec.IsMapped(ref dos, cli))
-			return unchecked((uint)ShellCommandResult.Error);
 		return RunInstalled(ref dos, task, cli, true, resumeStandardInput);
 	}
 
@@ -54,13 +46,13 @@ internal static class DosShellNativeChildCore
 		{
 			_ = shell.SetShellError(failure == ShellProcessStateFailure.NoMemory
 				? DOS.Error.NoFreeStore : DOS.Error.ObjectWrongType);
-			return Complete(ref dos, task, unchecked((uint)ShellCommandResult.Error));
+			return unchecked((uint)ShellCommandResult.Error);
 		}
 		var result = RunWithProcessState(ref dos, ref shell, task, cli,
 			initializedInput, resumeStandardInput);
 		if (!PublicShellContinuationCore.DetachAll(ref shell, cli) ||
 			!ShellProcessState.TryRemove(ref shell, cli, processState))
-			return Complete(ref dos, task, unchecked((uint)ShellCommandResult.Error));
+			return unchecked((uint)ShellCommandResult.Error);
 		return result;
 	}
 
@@ -68,7 +60,7 @@ internal static class DosShellNativeChildCore
 		ref DosShellNativePlatform shell, APTR task, APTR cli,
 		bool initializedInput, bool resumeStandardInput)
 	{
-		var arguments = initializedInput ? APTR.Null : DosProcessCodec.ReadArguments(ref dos, task);
+		var arguments = initializedInput ? APTR.Null : ((Process*)task.Raw)->Arguments;
 		var commandLine = (CommandLineInterface*)cli.Raw;
 		var standardInput = commandLine->StandardInput;
 		var startupInput = commandLine->CurrentInput;
@@ -87,24 +79,21 @@ internal static class DosShellNativeChildCore
 		int result;
 		if (arguments.IsNotNull)
 		{
-			var argumentLength = CStringLength(ref dos, arguments,
+			var argumentLength = CStringLength(arguments,
 				MaximumArgumentLength);
 			if (argumentLength > MaximumArgumentLength)
-				return Complete(ref dos, task, unchecked((uint)
-					ShellCommandResult.Fail));
+				return unchecked((uint)ShellCommandResult.Fail);
 			// This entry consumes pr_Arguments directly. Drain only its startup
 			// input prefix before running the text, so System continue-input
 			// resumes the inherited stream without executing the command twice.
 			var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
 			if (library.IsNull)
-				return Complete(ref dos, task, unchecked((uint)
-					ShellCommandResult.Error));
+				return unchecked((uint)ShellCommandResult.Error);
 			var consumed = PublicShellArgumentServices.ConsumeInputPrefix(library,
 				PublicShellFileServices.Input(library), arguments, argumentLength);
 			global::Amiga.Exec.CloseLibrary(library);
 			if (!consumed)
-				return Complete(ref dos, task, unchecked((uint)
-					ShellCommandResult.Error));
+				return unchecked((uint)ShellCommandResult.Error);
 			if (argumentLength == 0)
 			{
 				status = ShellScriptExecutionStatus.Completed;
@@ -120,33 +109,27 @@ internal static class DosShellNativeChildCore
 		}
 		else if (!dos.IsMapped(commandFile, 1))
 		{
-			return Complete(ref dos, task, unchecked((uint)
-				ShellCommandResult.Fail));
+			return unchecked((uint)ShellCommandResult.Fail);
 		}
 		else
 		{
-			pathLength = dos.ReadUInt8(commandFile);
+			pathLength = *(byte*)commandFile.Raw;
 			if (pathLength == 0)
 			{
 				status = shell.TryStartInteractiveScript(cli, out result);
 			}
-			else if (pathLength > MaximumFromLength ||
-				!dos.IsMapped(commandFile, pathLength + 1))
-				return Complete(ref dos, task, unchecked((uint)
-					ShellCommandResult.Fail));
+			else if (!dos.IsMapped(commandFile, pathLength + 1))
+				return unchecked((uint)ShellCommandResult.Fail);
 			else
 			{
 				path = dos.AllocateGuest(pathLength + 1);
 				if (path.IsNull || !dos.IsMapped(path, pathLength + 1))
 				{
 					if (path.IsNotNull) dos.FreeGuest(path, pathLength + 1);
-					return Complete(ref dos, task, unchecked((uint)
-						ShellCommandResult.Error));
+					return unchecked((uint)ShellCommandResult.Error);
 				}
-				for (var index = 0u; index < pathLength; index++)
-					dos.WriteUInt8(path, unchecked((int)index),
-						dos.ReadUInt8(commandFile, unchecked((int)index + 1)));
-				dos.WriteUInt8(path, unchecked((int)pathLength), 0);
+				global::Amiga.Exec.CopyMem(APTR.FromPointer(commandFile.Raw + 1), path, pathLength);
+				((byte*)path.Raw)[pathLength] = 0;
 				status = shell.TryExecuteScript(cli, path, pathLength,
 					APTR.Null, 0, out result);
 			}
@@ -193,7 +176,8 @@ internal static class DosShellNativeChildCore
 			status = FinishPendingScript(ref shell, cli, status, ref result);
 		}
 		if (path.IsNotNull) dos.FreeGuest(path, pathLength + 1);
-		return Complete(ref dos, task, unchecked((uint)result));
+		// The runner has already published IoErr() in pr_Result2.
+		return unchecked((uint)result);
 	}
 
 	private static ShellScriptExecutionStatus FinishPendingScript(ref DosShellNativePlatform shell,
@@ -212,26 +196,13 @@ internal static class DosShellNativeChildCore
 		return status;
 	}
 
-	private static uint CStringLength(ref CopperSharpNativeDosPlatform dos,
-		APTR text, uint maximum)
+	private static unsafe uint CStringLength(APTR text, uint maximum)
 	{
-		for (var length = 0u; length <= maximum; length++)
-		{
-			if (text.Raw > uint.MaxValue - length ||
-				!dos.IsMapped(APTR.FromPointer(text.Raw + length), 1))
-				return maximum + 1;
-			if (dos.ReadUInt8(text, unchecked((int)length)) == 0) return length;
-		}
+		// CopperSharpNativeDosPlatform maps native bytes up to the address-space limit.
+		var available = uint.MaxValue - text.Raw;
+		var bytes = (byte*)text.Raw;
+		for (var length = 0u; length <= maximum && length < available; length++)
+			if (bytes[length] == 0) return length;
 		return maximum + 1;
-	}
-
-	private static uint Complete(ref CopperSharpNativeDosPlatform dos,
-		APTR task, uint result)
-	{
-		// D0 is the command return code. pr_Result2 already contains the DOS
-		// error published by the runner; replacing it with D0 loses IoErr().
-		_ = dos;
-		_ = task;
-		return result;
 	}
 }

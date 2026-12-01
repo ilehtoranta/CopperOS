@@ -222,7 +222,7 @@ public static class PublicRunnerNativeProbe
         {
             DosCommandLineInterfaceCodec.WriteCurrentInput(ref shell, cli, file);
             DosCommandLineInterfaceCodec.WriteInteractive(ref shell, cli, 0);
-            var startupResult = DosShellNativeChildCore.RunFromInitializedCli();
+            var startupResult = DosShellNativeChildCore.RunFromInitializedCli(task, cli, false);
             ok = startupResult == 0 && DosProcessCodec.ReadShellPrivate(ref shell, task) == originalPrivate &&
                 DosCommandLineInterfaceCodec.Read(ref shell, cli).CurrentInput == file &&
                 DosCommandLineInterfaceCodec.Read(ref shell, cli).CommandFile == before.CommandFile && ok;
@@ -308,7 +308,7 @@ public static class PublicRunnerNativeProbe
             DosCommandLineInterfaceCodec.WriteStandardInput(ref shell, cli, second);
             DosCommandLineInterfaceCodec.WriteCurrentInput(ref shell, cli, first);
             DosCommandLineInterfaceCodec.WriteInteractive(ref shell, cli, 0);
-            var result = DosShellNativeChildCore.RunFromInitializedCli(true);
+            var result = DosShellNativeChildCore.RunFromInitializedCli(task, cli, true);
             var after = DosCommandLineInterfaceCodec.Read(ref shell, cli);
             ok = result == 0 && after.CurrentInput == (endFirst ? first : second) &&
                 after.CommandFile == previous.CommandFile &&

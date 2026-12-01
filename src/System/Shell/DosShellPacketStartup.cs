@@ -74,7 +74,7 @@ internal static class DosShellPacketStartup
             commandLine->Interactive = 0;
         // Execute resumes cli_StandardInput after its command stream ends;
         // System terminates at the end of that stream.
-        _ = DosShellNativeChildCore.RunFromInitializedCli(newCli || (valid && !system));
+        _ = DosShellNativeChildCore.RunFromInitializedCli(task, cli, newCli || (valid && !system));
         var result = commandLine->ReturnCode;
         var result2 = commandLine->Result2;
         var standardInput = commandLine->StandardInput;

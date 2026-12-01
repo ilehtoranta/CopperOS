@@ -50,8 +50,9 @@ internal static class PublicShellNewProcessCore
         if (dos.IsNull) return false;
         var memory = new CopperSharpNativeDosPlatform();
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        var process = (Process*)task.Raw;
         if (cli.IsNull || task.IsNull || !DosProcessCodec.IsMapped(ref memory, task) ||
-            DosProcessCodec.ReadCommandLineInterface(ref memory, task).Address != cli ||
+            process->CommandLineInterface.Address != cli ||
             (kind != ShellLaunchKind.NewCli && kind != ShellLaunchKind.NewShell &&
              kind != ShellLaunchKind.Cli))
         {
@@ -161,7 +162,7 @@ internal static class PublicShellNewProcessCore
         var child = PublicShellBackgroundCore.CreateChild(dos, TagItem.AddressOf(ref tags.Entry), childDirectory, out failure);
         if (child.IsNull) goto releaseContinuation;
         if (owner.IsNotNull) PublicShellTaskIdentity.Attach(child, reservation);
-        global::Amiga.Exec.PutMsg(DosProcessCodec.MessagePortAddress(child), message);
+        global::Amiga.Exec.PutMsg(APTR.FromPointer((uint)&((Process*)child.Raw)->MessagePort), message);
         PublicShellFileServices.SetError(dos, DOS.Error.None);
         global::Amiga.Exec.CloseLibrary(dos);
         return true;
@@ -188,8 +189,9 @@ internal static class PublicShellNewProcessCore
     public static unsafe uint Worker()
     {
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        var process = (Process*)task.Raw;
         if (task.IsNull) return 20;
-        var port = DosProcessCodec.MessagePortAddress(task);
+        var port = APTR.FromPointer((uint)&process->MessagePort);
         _ = global::Amiga.Exec.WaitPort(port);
         var message = global::Amiga.Exec.GetMsg(port);
         if (message.IsNull) return 20;
@@ -200,7 +202,7 @@ internal static class PublicShellNewProcessCore
         var stack = packet->Stack;
         var owner = packet->Owner;
         var memory = new CopperSharpNativeDosPlatform();
-        var cli = DosProcessCodec.ReadCommandLineInterface(ref memory, task).Address;
+        var cli = process->CommandLineInterface.Address;
         var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
         var result = 20u;
         var continuationError = 0;
@@ -216,7 +218,7 @@ internal static class PublicShellNewProcessCore
             commandLine->Interactive = -1;
             commandLine->Background = 0;
             _ = ShellCliState.TryWriteDefaultStack(ref memory, cli, stack);
-            ((Process*)task.Raw)->CurrentError = output;
+            process->CurrentError = output;
             _ = NativeForegroundDosVectors.SelectInput(dos, reader);
             _ = NativeForegroundDosVectors.SelectOutput(dos, output);
             var prompt = APTR.FromPointer((uint)packet->Prompt);
@@ -225,7 +227,7 @@ internal static class PublicShellNewProcessCore
                 PublicShellPathVectors.SetCurrentDirName(dos, directory) != 0;
             Free(message, MessageBytes);
             message = APTR.Null;
-            if (ready) result = DosShellNativeChildCore.RunFromInitializedCli(startup.IsNotNull);
+            if (ready) result = DosShellNativeChildCore.RunFromInitializedCli(task, cli, startup.IsNotNull);
             if (owner.IsNotNull) continuationError = PublicShellFileServices.GetError(dos);
             var current = commandLine->CurrentInput;
             if (startup.IsNotNull && current == startup)
