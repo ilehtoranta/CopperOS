@@ -8,7 +8,7 @@ internal static class PublicShellGlobalListing
 {
     private const uint ScratchSize = 512;
 
-    public static bool Execute(CopperSharpNativeDosPlatform memory,
+    public static unsafe bool Execute(CopperSharpNativeDosPlatform memory,
         BPTR input, BPTR output, BPTR error, out int result)
     {
         result = (int)ShellCommandResult.Fail;
@@ -17,7 +17,7 @@ internal static class PublicShellGlobalListing
         var process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         var cli = APTR.Null;
         if (process.IsNotNull)
-            cli = DosProcessCodec.ReadCommandLineInterface(ref memory, process).Address;
+            cli = ((Process*)process.Raw)->CommandLineInterface.Address;
         if (output.IsNull || cli.IsNull || !DosCommandLineInterfaceCodec.IsMapped(ref memory, cli))
         {
             PublicShellFileServices.SetError(library, DOS.Error.ObjectWrongType);
@@ -43,7 +43,11 @@ internal static class PublicShellGlobalListing
             in workspace, out var lookup);
         var childResult = (int)ShellCommandResult.Error;
         if (success && lookup.Kind == ShellScriptLookupKind.NotFound)
-            success = WriteLiteral(ref memory, library, selectedError, Text("LIST: Unknown command\n"));
+        {
+            const uint bytes = 22;
+            success = PublicShellFileServices.Write(library, selectedError,
+                Text("LIST: Unknown command\n"), bytes) == (int)bytes;
+        }
         else if (success && lookup.Kind != ShellScriptLookupKind.Malformed)
         {
             var command = default(ShellScriptCommandInvocation);
@@ -59,7 +63,7 @@ internal static class PublicShellGlobalListing
         }
         else if (success) success = false;
         if (success && childResult >= (int)ShellCommandResult.Error)
-            success = WriteFailure(ref memory, library, selectedError, scratch, childResult);
+            success = WriteFailure(library, selectedError, scratch, childResult);
         if (success)
         {
             result = (int)ShellCommandResult.Ok;
@@ -74,34 +78,13 @@ internal static class PublicShellGlobalListing
         return success;
     }
 
-    private static bool WriteLiteral(ref CopperSharpNativeDosPlatform memory, APTR dos,
-        BPTR output, APTR text)
+    private static unsafe bool WriteFailure(APTR dos, BPTR output, APTR buffer, int value)
     {
-        var length = 0u;
-        while (memory.ReadUInt8(text, (int)length) != 0) length++;
-        return PublicShellFileServices.Write(dos, output, text, length) == (int)length;
-    }
-
-    private static bool WriteFailure(ref CopperSharpNativeDosPlatform memory, APTR dos,
-        BPTR output, APTR buffer, int value)
-    {
-        var prefix = Text("LIST failed returncode ");
-        var length = 0u;
-        while (memory.ReadUInt8(prefix, (int)length) != 0)
-        {
-            memory.WriteUInt8(buffer, (int)length, memory.ReadUInt8(prefix, (int)length));
-            length++;
-        }
-        var number = unchecked((uint)value);
-        var divisor = 1u;
-        while (divisor <= number / 10u) divisor *= 10u;
-        while (divisor != 0)
-        {
-            memory.WriteUInt8(buffer, (int)length++, (byte)('0' + number / divisor));
-            number %= divisor;
-            divisor /= 10u;
-        }
-        memory.WriteUInt8(buffer, (int)length++, (byte)'\n');
+        const uint prefixBytes = 23;
+        global::Amiga.Exec.CopyMem(Text("LIST failed returncode "), buffer, prefixBytes);
+        var text = (byte*)buffer.Raw;
+        var length = prefixBytes + ShellDecimalText.Write(text + prefixBytes, value);
+        text[length++] = (byte)'\n';
         return PublicShellFileServices.Write(dos, output, buffer, length) == (int)length;
     }
 

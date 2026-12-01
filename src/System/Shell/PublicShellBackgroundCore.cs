@@ -231,7 +231,7 @@ internal static class PublicShellBackgroundCore
         var number = childProcess->TaskNumber;
         if (output.IsNotNull && number > 0)
             WriteNotice(dos, output, APTR.FromPointer(message.Raw + HeaderBytes + length + 1),
-                unchecked((uint)number));
+                number);
         if (closeLauncherOutput) _ = PublicShellFileServices.Close(dos, output);
         // The child waits on its own public message port until all fields are
         // initialized. It owns and frees the message after executing the line.
@@ -360,31 +360,16 @@ internal static class PublicShellBackgroundCore
         return unchecked((uint)result);
     }
 
-    private static void WriteNotice(APTR dos, BPTR output, APTR buffer, uint number)
+    private static unsafe void WriteNotice(APTR dos, BPTR output, APTR buffer, int number)
     {
-        APTR.WriteUInt8(buffer, 0, (byte)'[');
-        APTR.WriteUInt8(buffer, 1, (byte)'C');
-        APTR.WriteUInt8(buffer, 2, (byte)'L');
-        APTR.WriteUInt8(buffer, 3, (byte)'I');
-        APTR.WriteUInt8(buffer, 4, (byte)' ');
-        var divisor = 1_000_000_000u;
-        var position = 5;
-        var started = false;
-        while (divisor != 0)
-        {
-            var digit = 0u;
-            while (number >= divisor) { number -= divisor; digit++; }
-            if (digit != 0 || started || divisor == 1)
-            {
-                APTR.WriteUInt8(buffer, position++, (byte)('0' + digit));
-                started = true;
-            }
-            divisor /= 10u;
-        }
-        APTR.WriteUInt8(buffer, position++, (byte)']');
-        APTR.WriteUInt8(buffer, position++, (byte)'\n');
+        const uint prefixBytes = 5;
+        global::Amiga.Exec.CopyMem(Text("[CLI "), buffer, prefixBytes);
+        var bytes = (byte*)buffer.Raw;
+        var length = prefixBytes + ShellDecimalText.Write(bytes + prefixBytes, number);
+        bytes[length++] = (byte)']';
+        bytes[length++] = (byte)'\n';
         _ = ShellPacketDosVectors.Flush(dos, output);
-        _ = PublicShellFileServices.Write(dos, output, buffer, unchecked((uint)position));
+        _ = PublicShellFileServices.Write(dos, output, buffer, length);
     }
 
     private static APTR Allocate(uint bytes) => APTR.FromPointer(global::Amiga.Exec.AllocMem(bytes,
