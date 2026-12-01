@@ -85,7 +85,7 @@ internal static class PublicShellNewProcessCore
         var prompt = APTR.FromPointer((uint)packet->Prompt);
         var directory = APTR.FromPointer((uint)packet->Directory);
         DOS.Error failure;
-        if (!PublicShellPromptServices.CopyTemplate(ref memory, dos, cli, prompt, 256, out _) ||
+        if (!PublicShellPromptServices.CopyTemplate(dos, cli, prompt, 256, out _) ||
             PublicShellPathVectors.GetCurrentDirName(dos, directory, 256) == 0 ||
             !ShellCliState.TryReadDefaultStack(ref memory, cli, out var defaultStack) || defaultStack < 0)
         {

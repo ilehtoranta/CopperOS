@@ -1507,7 +1507,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	{
 		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
 		if (dos.IsNull) return false;
-		var result = PublicShellPromptServices.WritePrompt(ref this, dos, cli, output);
+		var result = PublicShellPromptServices.WritePrompt(dos, cli, output);
 		global::Amiga.Exec.CloseLibrary(dos);
 		return result;
 	}
@@ -1518,7 +1518,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		template = default;
 		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
 		if (dos.IsNull) return false;
-		var result = PublicShellPromptServices.CopyTemplate(ref this, dos, cli,
+		var result = PublicShellPromptServices.CopyTemplate(dos, cli,
 			destination, destinationCapacity, out var length);
 		global::Amiga.Exec.CloseLibrary(dos);
 		if (!result) return false;
@@ -1533,7 +1533,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (segment.Kind != ShellScriptPromptSegmentKind.Literal) return false;
 		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
 		if (dos.IsNull) return false;
-		var result = PublicShellPromptServices.WriteLiteral(ref this, dos, cli,
+		var result = PublicShellPromptServices.WriteLiteral(dos, cli,
 			output, segment.Text, segment.Length);
 		global::Amiga.Exec.CloseLibrary(dos);
 		return result;

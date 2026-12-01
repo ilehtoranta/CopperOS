@@ -25,7 +25,7 @@ internal static class PublicShellFaultServices
         {
             var code = values[index].Value;
             var length = CopyPrefix("Fault ", text);
-            length += WriteNumber(text + length, code);
+            length += ShellDecimalText.Write(text + length, code);
             text[length++] = (byte)':';
             text[length++] = (byte)' ';
             length = AppendFault(dos, code, text, length);
@@ -67,29 +67,6 @@ internal static class PublicShellFaultServices
         byte value;
         while ((value = *source++) != 0) *cursor++ = value;
         return (uint)cursor - (uint)text;
-    }
-
-    private static unsafe uint WriteNumber(byte* text, int code)
-    {
-        const int MaximumDigits = 10;
-        var output = text;
-        var number = unchecked((uint)code);
-        if (code < 0)
-        {
-            *output++ = (byte)'-';
-            number = unchecked(0u - number);
-        }
-        var end = output + MaximumDigits;
-        var digit = end;
-        // Generate the decimal suffix backwards, then move it to the prefix.
-        do
-        {
-            var quotient = number / 10u;
-            *--digit = (byte)('0' + (number - quotient * 10u));
-            number = quotient;
-        } while (number != 0);
-        while (digit != end) *output++ = *digit++;
-        return (uint)output - (uint)text;
     }
 
     private static unsafe uint AppendFault(APTR dos, int code, byte* text, uint length)
