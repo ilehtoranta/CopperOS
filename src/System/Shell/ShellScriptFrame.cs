@@ -139,6 +139,14 @@ public static class ShellScriptFrameCodec
         public uint Offset;
     }
 
+    internal struct CommandCompletion
+    {
+        public uint CurrentLine;
+        public uint CurrentOffset;
+        public uint FailureLimit;
+        public ShellScriptFrameFlags Flags;
+    }
+
 #if COPPEROS_NATIVE_SHELL
     [StructLayout(LayoutKind.Sequential, Pack = 2, Size = (int)Size)]
     private struct FrameRecord
@@ -326,6 +334,57 @@ public static class ShellScriptFrameCodec
             ValidDeferredCommand(ref platform, in record->State.DeferredCommand);
 #else
         return TryReadContinuations(ref platform, frame, out _, out _);
+#endif
+    }
+
+    internal static unsafe bool TryReadCommandCompletion<TMemory>(ref TMemory memory, APTR frame,
+        out CommandCompletion completion) where TMemory : struct, IAmigaGuestMemory
+    {
+        if (!ValidateFrame(ref memory, frame))
+        {
+            completion = default;
+            return false;
+        }
+#if COPPEROS_NATIVE_SHELL
+        var state = &GetRecord(frame)->State;
+        completion.CurrentLine = state->CurrentLine;
+        completion.CurrentOffset = state->CurrentOffset;
+        completion.FailureLimit = state->FailureLimit;
+        completion.Flags = state->Flags;
+#else
+        completion.CurrentLine = memory.ReadUInt32(frame, CurrentLineOffset);
+        completion.CurrentOffset = memory.ReadUInt32(frame, CurrentOffsetField);
+        completion.FailureLimit = memory.ReadUInt32(frame, FailureLimitOffset);
+        completion.Flags = ReadFlags(ref memory, frame);
+#endif
+        return true;
+    }
+
+    internal static unsafe bool TryReadPromptExpansion<TMemory>(ref TMemory memory, APTR frame,
+        out ShellScriptPromptExpansionState expansion) where TMemory : struct, IAmigaGuestMemory
+    {
+#if COPPEROS_NATIVE_SHELL
+        if (ValidateFrame(ref memory, frame))
+        {
+            expansion = GetRecord(frame)->State.PromptExpansion;
+            return true;
+        }
+#else
+        if (HasHeader(ref memory, frame))
+            return TryReadContinuations(ref memory, frame, out expansion, out _);
+#endif
+        expansion = default;
+        return false;
+    }
+
+    internal static unsafe int ReadLastResult<TMemory>(ref TMemory memory, APTR frame, int fallback)
+        where TMemory : struct, IAmigaGuestMemory
+    {
+        if (!ValidateFrame(ref memory, frame)) return fallback;
+#if COPPEROS_NATIVE_SHELL
+        return GetRecord(frame)->State.LastResult;
+#else
+        return unchecked((int)memory.ReadUInt32(frame, LastResultOffset));
 #endif
     }
 

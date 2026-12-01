@@ -1,5 +1,6 @@
 using Amiga;
 using System.Runtime.InteropServices;
+using static CopperOS.Shell.ShellScriptStepResult;
 
 namespace CopperOS.Shell;
 

@@ -1,4 +1,5 @@
 using Amiga;
+using static CopperOS.Shell.ShellScriptStepResult;
 
 namespace CopperOS.Shell;
 
@@ -26,6 +27,13 @@ public enum ShellScriptStepStatus : int
 /// </summary>
 public struct ShellScriptStepResult
 {
+    private ShellScriptStepStatus _status;
+    private ShellInternalCommand _command;
+    private int _commandResult;
+    private uint _line;
+    private uint _offset;
+    private uint _lineLength;
+
     public ShellScriptStepResult(
         ShellScriptStepStatus status,
         ShellInternalCommand command,
@@ -34,20 +42,28 @@ public struct ShellScriptStepResult
         uint offset,
         uint lineLength)
     {
-        Status = status;
-        Command = command;
-        CommandResult = commandResult;
-        Line = line;
-        Offset = offset;
-        LineLength = lineLength;
+        WriteStep(out this, status, command, commandResult, line, offset, lineLength);
     }
 
-    public ShellScriptStepStatus Status { get; set; }
-    public ShellInternalCommand Command { get; set; }
-    public int CommandResult { get; set; }
-    public uint Line { get; set; }
-    public uint Offset { get; set; }
-    public uint LineLength { get; set; }
+    public ShellScriptStepStatus Status { readonly get => _status; set => _status = value; }
+    public ShellInternalCommand Command { readonly get => _command; set => _command = value; }
+    public int CommandResult { readonly get => _commandResult; set => _commandResult = value; }
+    public uint Line { readonly get => _line; set => _line = value; }
+    public uint Offset { readonly get => _offset; set => _offset = value; }
+    public uint LineLength { readonly get => _lineLength; set => _lineLength = value; }
+
+    internal static ShellScriptStepStatus WriteStep(out ShellScriptStepResult step,
+        ShellScriptStepStatus status, ShellInternalCommand command, int commandResult,
+        uint line, uint offset, uint lineLength)
+    {
+        step._status = status;
+        step._command = command;
+        step._commandResult = commandResult;
+        step._line = line;
+        step._offset = offset;
+        step._lineLength = lineLength;
+        return status;
+    }
 }
 
 /// <summary>
@@ -231,21 +247,6 @@ public readonly struct ShellScriptStartRequest
 /// </summary>
 public static partial class ShellScriptEngine
 {
-	private static ShellScriptStepStatus WriteStep(out ShellScriptStepResult step,
-		ShellScriptStepStatus status,
-		ShellInternalCommand command, int commandResult, uint line,
-		uint offset, uint lineLength)
-	{
-		step = default;
-		step.Status = status;
-		step.Command = command;
-		step.CommandResult = commandResult;
-		step.Line = line;
-		step.Offset = offset;
-		step.LineLength = lineLength;
-		return status;
-	}
-
     private static ShellScriptRunResult MakeRun(ShellScriptStepStatus status,
         int result, uint steps)
 	{
@@ -464,12 +465,11 @@ public static partial class ShellScriptEngine
 			}
 			if (promptCommandPending)
 			{
-				if (!ShellScriptFrameCodec.TryRead(ref platform, frame,
-					out var completedPromptFrame))
+				if (!ShellScriptFrameCodec.TryReadPromptExpansion(ref platform,
+					frame, out var promptExpansion))
 				{
 					return WritePlatformFailure(in state, 0, out step);
 				}
-				var promptExpansion = completedPromptFrame.PromptExpansion;
 				promptExpansion.Phase =
 					ShellScriptPromptExpansionPhase.ReadingCapture;
 				if (!ShellScriptFrameCodec.TrySetPromptExpansion(ref platform,
@@ -1316,7 +1316,7 @@ public static partial class ShellScriptEngine
 
         // A Skip/label owner may have moved the frame to a target.  Preserve
         // that guest-owned jump; ordinary commands advance to the next line.
-		if (!ShellScriptFrameCodec.TryRead(ref platform, frame,
+		if (!ShellScriptFrameCodec.TryReadCommandCompletion(ref platform, frame,
 				out var afterCommand))
 		{
 			return WriteStep(out step, ShellScriptStepStatus.PlatformFailure, command,
@@ -1385,10 +1385,9 @@ public static partial class ShellScriptEngine
     {
 		command = ShellInternalCommand.Unknown;
 		commandResult = (int)ShellCommandResult.Ok;
-		if (!ShellScriptFrameCodec.TryRead(ref platform, frame,
-			out var current))
+		if (!ShellScriptFrameCodec.TryReadPromptExpansion(ref platform, frame,
+			out var expansion))
 			return ShellScriptPromptProgress.Failed;
-		var expansion = current.PromptExpansion;
 		ShellScriptPromptTemplate template;
 		if (expansion.Phase == ShellScriptPromptExpansionPhase.None)
 		{
@@ -1817,9 +1816,8 @@ public static partial class ShellScriptEngine
 			}
 			return MakeRun(status, step.CommandResult, steps + 1);
 		}
-		var result = (int)ShellCommandResult.Error;
-		if (ShellScriptFrameCodec.TryRead(ref platform, frame, out var state))
-			result = state.LastResult;
+		var result = ShellScriptFrameCodec.ReadLastResult(ref platform, frame,
+			(int)ShellCommandResult.Error);
 		return MakeRun(ShellScriptStepStatus.StepLimit,
 			result, maximumSteps);
 	}
@@ -1913,7 +1911,7 @@ public static partial class ShellScriptEngine
         int result)
         where TPlatform : struct, IShellPlatform, IShellScriptPlatform
     {
-        if (ShellScriptFrameCodec.TryRead(ref platform, frame, out var state) &&
+        if (ShellScriptFrameCodec.TryReadScriptPosition(ref platform, frame, out var state) &&
             platform.TryCaptureCommandDiagnostics(state.Cli, result,
                 out var diagnostics))
             platform.TryPublishCommandDiagnostics(state.Cli, in diagnostics);
