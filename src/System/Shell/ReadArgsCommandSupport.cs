@@ -108,6 +108,25 @@ internal static class ShellReadArgsResultCursorCodec
 #endif
 }
 
+internal static class ReadArgsPointerVector
+{
+    // DOS returns /M results as a NULL-terminated vector of guest pointers.
+    internal static unsafe bool TryRead<TPlatform>(ref TPlatform platform,
+        APTR list, uint index, out APTR value)
+        where TPlatform : struct, IShellPlatform
+    {
+        value = APTR.Null;
+        if (list.IsNull || index >= (uint.MaxValue - list.Raw) / sizeof(uint) ||
+            !platform.IsMapped(list, (index + 1) * sizeof(uint))) return false;
+#if COPPEROS_NATIVE_SHELL
+        value = ((APTR*)list.Raw)[index];
+#else
+        value = APTR.FromPointer(platform.ReadUInt32(list, unchecked((int)(index * sizeof(uint)))));
+#endif
+        return true;
+    }
+}
+
 internal static class ReadArgsCommandSupport
 {
     public static bool Prepare<TPlatform>(

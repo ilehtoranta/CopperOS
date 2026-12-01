@@ -9,47 +9,6 @@ using Amiga;
 namespace CopperOS.Shell;
 
 [StructLayout(LayoutKind.Sequential, Pack = 2)]
-internal struct FaultReadArgsCodeCursor
-{
-	internal APTR Base;
-	internal uint Index;
-	internal uint MaximumCodes;
-}
-
-internal static class FaultReadArgsCodeCursorCodec
-{
-	internal static unsafe bool TryReadCurrent<TPlatform>(ref TPlatform platform,
-		ref FaultReadArgsCodeCursor cursor, out APTR numberAddress,
-		out bool hasValue)
-		where TPlatform : struct, IShellPlatform
-	{
-		numberAddress = APTR.Null;
-		hasValue = false;
-		if (cursor.Base.IsNull || cursor.Index > cursor.MaximumCodes ||
-			cursor.Index >= uint.MaxValue / sizeof(uint)) return false;
-		var offset = cursor.Index * sizeof(uint);
-		var byteLength = offset + sizeof(uint);
-		if (cursor.Base.Raw > uint.MaxValue - byteLength ||
-			!platform.IsMapped(cursor.Base, byteLength)) return false;
-#if COPPEROS_NATIVE_SHELL
-		numberAddress = *(APTR*)(cursor.Base.Raw + offset);
-#else
-		numberAddress = APTR.FromPointer(platform.ReadUInt32(cursor.Base,
-			unchecked((int)offset)));
-#endif
-		hasValue = numberAddress.IsNotNull;
-		return true;
-	}
-
-	internal static bool TryAdvance(ref FaultReadArgsCodeCursor cursor)
-	{
-		if (cursor.Index >= cursor.MaximumCodes) return false;
-		cursor.Index++;
-		return true;
-	}
-}
-
-[StructLayout(LayoutKind.Sequential, Pack = 2)]
 internal struct FaultErrorCodeBuffer
 {
 	internal APTR Base;

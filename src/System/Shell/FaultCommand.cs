@@ -80,20 +80,14 @@ public static class FaultCommand
         if (useReadArgsStorage)
             codes = new FaultErrorCodeBuffer { Base = listAddress, CapacityBytes = errorCodeCapacity };
 
-        FaultReadArgsCodeCursor cursor = new()
-        {
-            Base = listAddress,
-            MaximumCodes = codeCapacity,
-        };
         while (true)
         {
-            if (!FaultReadArgsCodeCursorCodec.TryReadCurrent(ref platform,
-                    ref cursor, out var numberAddress, out var hasValue))
+            if (!ReadArgsPointerVector.TryRead(ref platform, listAddress, codes.Count, out var numberAddress))
             {
                 platform.FreeArgs(rdArgs);
                 return (int)ShellCommandResult.Fail;
             }
-            if (!hasValue)
+            if (numberAddress.IsNull)
                 break;
             if (codes.Count >= codeCapacity)
             {
@@ -107,8 +101,7 @@ public static class FaultCommand
                 return (int)ShellCommandResult.Fail;
             }
             if (!FaultErrorCodeBufferCodec.TryAppend(ref platform,
-                    ref codes, unchecked((uint)errorCode.Value)) ||
-                !FaultReadArgsCodeCursorCodec.TryAdvance(ref cursor))
+                    ref codes, unchecked((uint)errorCode.Value)))
             {
                 platform.FreeArgs(rdArgs);
                 return (int)ShellCommandResult.Fail;

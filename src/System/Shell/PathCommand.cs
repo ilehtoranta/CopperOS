@@ -66,25 +66,14 @@ public static class PathCommand
 
         if (parsed.Paths.IsNotNull)
         {
-            PathReadArgsVectorCursor cursor = new()
-            {
-                Base = parsed.Paths,
-            };
-            var terminated = false;
             while (true)
             {
-                if (!PathReadArgsVectorCursorCodec.TryReadCurrent(
-                        ref platform, ref cursor, out var item,
-                        out var hasItem))
+                if (!ReadArgsPointerVector.TryRead(ref platform, parsed.Paths, pathCount, out var item))
                 {
                     platform.FreeArgs(rdArgs);
                     return (int)ShellCommandResult.Error;
                 }
-                if (!hasItem)
-                {
-                    terminated = true;
-                    break;
-                }
+                if (item.IsNull) break;
                 if (pathBytes >= pathCapacity)
                 {
                     platform.FreeArgs(rdArgs);
@@ -102,16 +91,6 @@ public static class PathCommand
                 }
                 pathBytes += itemLength + 1;
                 pathCount++;
-                if (!PathReadArgsVectorCursorCodec.TryAdvance(ref cursor))
-                {
-                    platform.FreeArgs(rdArgs);
-                    return (int)ShellCommandResult.Error;
-                }
-            }
-            if (!terminated)
-            {
-                platform.FreeArgs(rdArgs);
-                return (int)ShellCommandResult.Error;
             }
         }
 

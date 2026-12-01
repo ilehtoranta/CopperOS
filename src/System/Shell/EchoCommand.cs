@@ -176,15 +176,12 @@ public static class EchoCommand
             return 0;
         }
         uint output = 0;
-        var cursor = default(EchoReadArgsStringVectorCursor);
-        cursor.Base = list;
-        for (var index = 0u; index <
-            EchoReadArgsStringVectorCursor.MaximumEntries; index++)
+        const uint maximumEntries = 256;
+        for (var index = 0u; index < maximumEntries; index++)
         {
-            if (!EchoReadArgsStringVectorCursorCodec.TryReadCurrent(
-                ref platform, cursor, out var item, out var hasItem))
+            if (!ReadArgsPointerVector.TryRead(ref platform, list, index, out var item))
                 return uint.MaxValue;
-            if (!hasItem) break;
+            if (item.IsNull) break;
             if (!CStringCodec.TryReadLength(ref platform, item,
                     MaximumArgumentLength, out var length) ||
                 output > capacity - 1 ||
@@ -194,8 +191,7 @@ public static class EchoCommand
                 platform.WriteUInt8(destination, (int)output++, (byte)' ');
             platform.Copy(item, APTR.FromPointer(destination.Raw + output), length);
             output += length;
-            if (index + 1 == EchoReadArgsStringVectorCursor.MaximumEntries ||
-                !EchoReadArgsStringVectorCursorCodec.TryAdvance(ref cursor))
+            if (index + 1 == maximumEntries)
                 return uint.MaxValue;
         }
         if (output >= capacity) return uint.MaxValue;
