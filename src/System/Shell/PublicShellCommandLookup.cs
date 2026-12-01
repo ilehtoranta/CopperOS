@@ -13,7 +13,7 @@ internal static class PublicShellCommandLookup
         out ShellScriptLookupResult result) where TMemory : struct, IAmigaGuestMemory
         => Find(ref memory, dos, cli, name, nameLength, in workspace, false, out result);
 
-    public static bool Find<TMemory>(ref TMemory memory, APTR dos, APTR cli,
+    public static unsafe bool Find<TMemory>(ref TMemory memory, APTR dos, APTR cli,
         APTR name, uint nameLength, in ShellScriptLookupWorkspace workspace,
         bool ignoreInternal, out ShellScriptLookupResult result) where TMemory : struct, IAmigaGuestMemory
     {
@@ -21,11 +21,11 @@ internal static class PublicShellCommandLookup
             ResolvedPath = workspace.Path };
         var process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         if (cli.IsNull || process.IsNull || !DosProcessCodec.IsMapped(ref memory, process) ||
-            DosProcessCodec.ReadCommandLineInterface(ref memory, process).Address != cli ||
+            ((Process*)process.Raw)->CommandLineInterface.Address != cli ||
             !DosCommandLineInterfaceCodec.IsMapped(ref memory, cli) ||
             name.IsNull || nameLength == 0 || nameLength >= uint.MaxValue ||
             name.Raw > uint.MaxValue - nameLength - 1 || !memory.IsMapped(name, nameLength + 1) ||
-            memory.ReadUInt8(name, (int)nameLength) != 0 || workspace.Path.IsNull ||
+            ((byte*)name.Raw)[nameLength] != 0 || workspace.Path.IsNull ||
             workspace.Capacity < 2 || workspace.Capacity > int.MaxValue ||
             workspace.Path.Raw > uint.MaxValue - workspace.Capacity ||
             !memory.IsMapped(workspace.Path, workspace.Capacity) || nameLength >= workspace.Capacity)
@@ -35,7 +35,7 @@ internal static class PublicShellCommandLookup
         }
         if (PublicShellResidentServices.Contains(ref memory, dos, name, ignoreInternal))
         {
-            Copy(ref memory, name, nameLength, workspace.Path);
+            global::Amiga.Exec.CopyMem(name, workspace.Path, nameLength + 1);
             result.Kind = ShellScriptLookupKind.Resident;
             result.Origin = ShellScriptLookupOrigin.Resident;
             result.PathLength = nameLength;
@@ -43,13 +43,12 @@ internal static class PublicShellCommandLookup
             return true;
         }
 
-        var explicitPath = false;
+        var text = (byte*)name.Raw;
         for (var i = 0u; i < nameLength; i++)
-            if (memory.ReadUInt8(name, (int)i) is (byte)':' or (byte)'/') explicitPath = true;
-        if (explicitPath)
         {
-            Copy(ref memory, name, nameLength, workspace.Path);
-            return FinishCandidate(ref memory, dos, workspace.Path, nameLength,
+            if (text[i] is not ((byte)':' or (byte)'/')) continue;
+            global::Amiga.Exec.CopyMem(name, workspace.Path, nameLength + 1);
+            return FinishCandidate(dos, workspace.Path, nameLength,
                 ShellScriptLookupOrigin.ExplicitFile, ref result);
         }
 
@@ -58,23 +57,23 @@ internal static class PublicShellCommandLookup
         var current = PublicShellFileServices.Lock(dos, empty);
         if (current.IsNotNull)
         {
-            var built = BuildPath(ref memory, dos, current, name, nameLength, in workspace, out var length);
+            var built = BuildPath(dos, current, name, nameLength, in workspace, out var length);
             var savedError = PublicShellFileServices.GetError(dos);
             PublicShellFileServices.UnLock(dos, current);
             PublicShellFileServices.SetError(dos, (DOS.Error)savedError);
             if (!built) return false;
-            if (!FinishCandidate(ref memory, dos, workspace.Path, length,
+            if (!FinishCandidate(dos, workspace.Path, length,
                 ShellScriptLookupOrigin.CurrentDirectory, ref result)) return false;
         }
         else
         {
-            Copy(ref memory, name, nameLength, workspace.Path);
-            if (!FinishCandidate(ref memory, dos, workspace.Path, nameLength,
+            global::Amiga.Exec.CopyMem(name, workspace.Path, nameLength + 1);
+            if (!FinishCandidate(dos, workspace.Path, nameLength,
                 ShellScriptLookupOrigin.CurrentDirectory, ref result)) return false;
         }
         if (result.Kind != ShellScriptLookupKind.NotFound) return true;
 
-        var path = new ShellCommandPathCursor(DosCommandLineInterfaceCodec.ReadCommandDirectory(ref memory, cli));
+        var path = new ShellCommandPathCursor(((CommandLineInterface*)cli.Raw)->CommandDirectory);
         while (path.Current.IsNotNull)
         {
             if (!ShellCommandPath.TryAdvance(ref memory, ref path, out var directory))
@@ -83,8 +82,8 @@ internal static class PublicShellCommandLookup
                 PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
                 return false;
             }
-            if (!BuildPath(ref memory, dos, directory, name, nameLength, in workspace, out var length) ||
-                !FinishCandidate(ref memory, dos, workspace.Path, length,
+            if (!BuildPath(dos, directory, name, nameLength, in workspace, out var length) ||
+                !FinishCandidate(dos, workspace.Path, length,
                     ShellScriptLookupOrigin.CommandPath, ref result)) return false;
             if (result.Kind != ShellScriptLookupKind.NotFound) return true;
         }
@@ -95,43 +94,39 @@ internal static class PublicShellCommandLookup
             PublicShellFileServices.SetError(dos, DOS.Error.BufferOverflow);
             return false;
         }
-        memory.WriteUInt8(workspace.Path, 0, (byte)'C');
-        memory.WriteUInt8(workspace.Path, 1, (byte)':');
-        for (var i = 0u; i < nameLength; i++)
-            memory.WriteUInt8(workspace.Path, (int)(i + 2), memory.ReadUInt8(name, (int)i));
-        memory.WriteUInt8(workspace.Path, (int)(nameLength + 2), 0);
-        if (!FinishCandidate(ref memory, dos, workspace.Path, nameLength + 2,
+        var fallback = (byte*)workspace.Path.Raw;
+        fallback[0] = (byte)'C';
+        fallback[1] = (byte)':';
+        global::Amiga.Exec.CopyMem(name, APTR.FromPointer(workspace.Path.Raw + 2), nameLength + 1);
+        if (!FinishCandidate(dos, workspace.Path, nameLength + 2,
                 ShellScriptLookupOrigin.CommandPath, ref result)) return false;
         if (result.Kind != ShellScriptLookupKind.NotFound) return true;
         PublicShellFileServices.SetError(dos, DOS.Error.ObjectNotFound);
         return true;
     }
 
-    private static bool BuildPath<TMemory>(ref TMemory memory, APTR dos, BPTR directory,
+    private static unsafe bool BuildPath(APTR dos, BPTR directory,
         APTR name, uint nameLength, in ShellScriptLookupWorkspace workspace, out uint length)
-        where TMemory : struct, IAmigaGuestMemory
     {
         length = 0;
         if (PublicShellPathVectors.NameFromLock(dos, directory, workspace.Path,
             (int)workspace.Capacity) == 0) return false;
-        while (length < workspace.Capacity && memory.ReadUInt8(workspace.Path, (int)length) != 0) length++;
+        var path = (byte*)workspace.Path.Raw;
+        while (length < workspace.Capacity && path[length] != 0) length++;
         if (length == 0 || length >= workspace.Capacity)
         { PublicShellFileServices.SetError(dos, DOS.Error.BufferOverflow); return false; }
-        var tail = memory.ReadUInt8(workspace.Path, (int)length - 1);
+        var tail = path[length - 1];
         var separator = tail is (byte)':' or (byte)'/' ? 0u : 1u;
         if (nameLength >= workspace.Capacity - length || separator >= workspace.Capacity - length - nameLength)
         { PublicShellFileServices.SetError(dos, DOS.Error.BufferOverflow); return false; }
-        if (separator != 0) memory.WriteUInt8(workspace.Path, (int)length++, (byte)'/');
-        for (var i = 0u; i < nameLength; i++)
-            memory.WriteUInt8(workspace.Path, (int)(length + i), memory.ReadUInt8(name, (int)i));
+        if (separator != 0) path[length++] = (byte)'/';
+        global::Amiga.Exec.CopyMem(name, APTR.FromPointer(workspace.Path.Raw + length), nameLength + 1);
         length += nameLength;
-        memory.WriteUInt8(workspace.Path, (int)length, 0);
         return true;
     }
 
-    private static bool FinishCandidate<TMemory>(ref TMemory memory, APTR dos, APTR path,
+    private static unsafe bool FinishCandidate(APTR dos, APTR path,
         uint length, ShellScriptLookupOrigin origin, ref ShellScriptLookupResult result)
-        where TMemory : struct, IAmigaGuestMemory
     {
         result.Kind = ShellScriptLookupKind.NotFound;
         result.Origin = ShellScriptLookupOrigin.None;
@@ -149,7 +144,7 @@ internal static class PublicShellCommandLookup
         }
         var examined = PublicShellLookupVectors.ExamineFH(dos, file, info) != 0;
         var error = PublicShellFileServices.GetError(dos);
-        var protection = examined ? (FileProtection)DosFileInfoBlockCodec.ReadProtection(ref memory, info) : 0;
+        var protection = examined ? (FileProtection)((FileInfoBlock*)info.Raw)->Protection : 0;
         var closed = PublicShellFileServices.Close(dos, file) != 0;
         global::Amiga.Exec.FreeMem(info.Raw, FileInfoBlock.SizeInBytes);
         if (!examined || !closed)
@@ -169,12 +164,6 @@ internal static class PublicShellCommandLookup
         return true;
     }
 
-    private static void Copy<TMemory>(ref TMemory memory, APTR source, uint length, APTR destination)
-        where TMemory : struct, IAmigaGuestMemory
-    {
-        for (var i = 0u; i < length; i++) memory.WriteUInt8(destination, (int)i, memory.ReadUInt8(source, (int)i));
-        memory.WriteUInt8(destination, (int)length, 0);
-    }
 }
 
 [AmigaLibrary("dos.library::shell-lookup", AmigaLibraryBasePolicy.CallerProvided)]
