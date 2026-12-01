@@ -32,6 +32,11 @@ press. The native close gadget also returns to the console. The follow-up
 Dirty documents protect exit from every view. The historical Home-only evidence
 below predates these follow-ups.
 
+When `SYS:Games/Copperzoid/Copperzoid` is present, Home adds a Copperzoid tile and
+the C shortcut. Home starts the game as a foreground guest command and lends its
+installation drawer as `PROGDIR:`. When the game returns, Home releases the
+command segment and its drawer lock and redraws the same desktop session.
+
 Startup unwinds acquired resources in reverse order. Shutdown releases the
 cleanup reserve before deleting window layers, drains and replies while
 forbidden, detaches UserPort, disables IDCMP, and closes the window and screen

@@ -10,7 +10,7 @@ public static class NativeDesktopProcess
     // Private app state; public OS structures below use the SDK ABI offsets.
     internal const int Dos = 0, Graphics = 4, Intuition = 8, Port = 12,
         Screen = 16, Window = 20, Reserve = 24, Selection = 28, Status = 32,
-        About = 36, Pressed = 40, Dirty = 44, Claimed = 48, Quit = 52,
+        About = 36, Pressed = 40, Dirty = 44, Claimed = 48, Quit = 52, GameAvailable = 60,
         Files = 164, View = 168, FileError = 172, PathEditing = 176, PathLength = 180,
         Document = 208, FontState = 212, EditorError = 216, EditorPrompt = 220,
         PendingAction = 224, PromptOrigin = 228, PendingName = 232, PendingDirectory = 236, EditorOpener = 240, SaveState = 244,
@@ -72,6 +72,7 @@ public static class NativeDesktopProcess
         L(s, 56, 10); if (DesktopIntuition.Modify(L(s, Intuition), window, (uint)(IDCMPFlags.RefreshWindow | IDCMPFlags.CloseWindow |
             IDCMPFlags.VanillaKey | IDCMPFlags.RawKey | IDCMPFlags.MouseButtons | IDCMPFlags.ActiveWindow | IDCMPFlags.InactiveWindow)) == 0) return false;
         L(s, Pressed, uint.MaxValue);
+        L(s, GameAvailable, DesktopGame.IsInstalled(L(s, Dos)) ? 1u : 0u);
         HomeView.Draw(s);
         return true;
     }

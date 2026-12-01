@@ -45,6 +45,11 @@ internal static class DesktopDos
     [AmigaLvo(DosLvo.LoadSeg)] [return: M68kRegister(M68kRegister.D0)]
     internal static extern uint Load([M68kRegister(M68kRegister.A6)] uint lib, [M68kRegister(M68kRegister.D1)] uint name);
     [AmigaLvo(DosLvo.UnLoadSeg)] internal static extern void Unload([M68kRegister(M68kRegister.A6)] uint lib, [M68kRegister(M68kRegister.D1)] uint segment);
+    [AmigaLvo(DosLvo.SetProgramDir)] [return: M68kRegister(M68kRegister.D0)]
+    internal static extern uint SetProgramDirectory([M68kRegister(M68kRegister.A6)] uint lib, [M68kRegister(M68kRegister.D1)] uint directory);
+    [AmigaLvo(DosLvo.RunCommand)] [return: M68kRegister(M68kRegister.D0)]
+    internal static extern int Run([M68kRegister(M68kRegister.A6)] uint lib, [M68kRegister(M68kRegister.D1)] uint segment,
+        [M68kRegister(M68kRegister.D2)] int stack, [M68kRegister(M68kRegister.D3)] uint arguments, [M68kRegister(M68kRegister.D4)] int length);
     [AmigaLvo(DosLvo.FindSegment)] [return: M68kRegister(M68kRegister.D0)]
     internal static extern uint Find([M68kRegister(M68kRegister.A6)] uint lib, [M68kRegister(M68kRegister.D1)] uint name,
         [M68kRegister(M68kRegister.D2)] uint start, [M68kRegister(M68kRegister.D3)] int system);

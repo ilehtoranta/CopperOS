@@ -11,11 +11,14 @@ internal static class HomeView
     {
         Rect(s, 4, 14, 615, 227, 0);
         Rect(s, 12, 20, 607, 43, 3);
-        Text(s, 20, 35, 2, "CopperOS", 8); Text(s, 556, 35, 2, "Home", 4);
-        for (var i = 0u; i < 3; i++) Tile(s, i);
+        Text(s, 20, 35, 2, "CopperOS", 8);
+        if (L(s, GameAvailable) != 0) Text(s, 508, 35, 2, "CopperBench", 11);
+        else Text(s, 556, 35, 2, "Home", 4);
+        for (var i = 0u; i < TileCount(s); i++) Tile(s, i);
         StatusPanel(s);
         Rect(s, 16, 193, 603, 193, 1);
-        Text(s, 20, 216, 1, "512 KiB ROM | 1 MiB A500", 24);
+        if (L(s, GameAvailable) != 0) Text(s, 20, 216, 1, "CopperStart Full", 16);
+        else Text(s, 20, 216, 1, "512 KiB ROM | 1 MiB A500", 24);
         Rect(s, 520, 201, 604, 222, 1); Rect(s, 522, 203, 602, 220, 2);
         Text(s, 534, 216, 1, "Console", 7);
         L(s, 156, L(s, Selection)); L(s, 160, EffectiveStatus(s));
@@ -30,28 +33,41 @@ internal static class HomeView
         if (L(s, 160) != status) { StatusPanel(s); L(s, 160, status); }
     }
 
-    private static uint EffectiveStatus(uint s) => L(s, About) != 0 ? 3u : L(s, Status) < 3 ? L(s, Status) : 0;
+    private const uint GameTile = 3, ConsoleButton = 4, GameFailed = 4;
+
+    private static uint TileCount(uint s) => GameTile + L(s, GameAvailable);
+    private static int TileLeft(uint s, uint i) => 16 + (int)i * (L(s, GameAvailable) != 0 ? 150 : 200);
+    private static int TileWidth(uint s) => L(s, GameAvailable) != 0 ? 141 : 183;
+    private static uint EffectiveStatus(uint s)
+    {
+        var status = L(s, Status);
+        return L(s, About) != 0 ? 3u : status == 3 ? 0u : status;
+    }
 
     private static void Tile(uint s, uint i)
     {
-            var x = 16 + (int)i * 200;
+            var x = TileLeft(s, i);
+            var width = TileWidth(s);
             var selected = i == L(s, Selection);
-            Rect(s, x, 64, x + 183, 139, 1);
-            Rect(s, x + 2, 66, x + 181, 137, selected ? 3u : 2u);
+            Rect(s, x, 64, x + width, 139, 1);
+            Rect(s, x + 2, 66, x + width - 2, 137, selected ? 3u : 2u);
             // Original compact folder / page / information glyphs.
             Rect(s, x + 12, 83, x + 35, 105, 1);
             Rect(s, x + 15, 86, x + 32, 102, 2);
             if (i == 0) Rect(s, x + 12, 79, x + 25, 86, 1);
             else if (i == 1)
             { Rect(s, x + 18, 90, x + 29, 91, 1); Rect(s, x + 18, 96, x + 29, 97, 1); }
-            else Text(s, x + 21, 100, 1, "i", 1);
+            else if (i == 2) Text(s, x + 21, 100, 1, "i", 1);
+            else Text(s, x + 21, 100, 1, ">", 1);
             var ink = selected ? 2u : 1u;
             if (i == 0) Text(s, x + 48, 95, ink, "Files", 5);
             else if (i == 1) Text(s, x + 48, 95, ink, "Editor", 6);
-            else Text(s, x + 48, 95, ink, "About", 5);
+            else if (i == 2) Text(s, x + 48, 95, ink, "About", 5);
+            else Text(s, x + 48, 95, ink, "Copperzoid", 10);
             if (i == 0) Text(s, x + 48, 118, ink, "Browse disk", 11);
             else if (i == 1) Text(s, x + 48, 118, ink, "Write text", 10);
-            else Text(s, x + 48, 118, ink, "System info", 11);
+            else if (i == 2) Text(s, x + 48, 118, ink, "System info", 11);
+            else Text(s, x + 48, 118, ink, "Play", 4);
     }
 
     private static void StatusPanel(uint s)
@@ -59,8 +75,12 @@ internal static class HomeView
         Rect(s, 16, 150, 603, 188, 0);
         if (L(s, About) != 0)
         {
-            Text(s, 20, 165, 1, "CopperOS Home - native desktop preview", 38);
-            Text(s, 20, 182, 1, "CopperStart / 68000 / PAL / four colours", 40);
+            if (L(s, GameAvailable) != 0) Text(s, 20, 165, 1, "CopperOS CopperBench", 20);
+            else
+            {
+                Text(s, 20, 165, 1, "CopperOS Home - native desktop preview", 38);
+                Text(s, 20, 182, 1, "CopperStart / 68000 / PAL / four colours", 40);
+            }
         }
         else if (L(s, Status) == 1)
         {
@@ -71,6 +91,13 @@ internal static class HomeView
         {
             Text(s, 20, 165, 1, "Editor could not open; your view is retained.", 45);
             Text(s, 20, 182, 1, "Try again after freeing memory.", 31);
+        }
+        else if (L(s, Status) == GameFailed)
+            Text(s, 20, 165, 1, "Copperzoid could not start.", 27);
+        else if (L(s, GameAvailable) != 0)
+        {
+            Text(s, 20, 165, 1, "Choose Copperzoid to play.", 26);
+            Text(s, 20, 182, 1, "Tab / arrows select; Enter opens; Esc exits.", 44);
         }
         else
         {
@@ -109,6 +136,7 @@ internal static class HomeView
         else if (code == 'f' || code == 'F') Activate(s, 0, code);
         else if (code == 'e' || code == 'E') Activate(s, 1, code);
         else if (code == 'a' || code == 'A') Activate(s, 2, code);
+        else if ((code == 'c' || code == 'C') && L(s, GameAvailable) != 0) Activate(s, GameTile, code);
         else if (code == 'h' || code == 'H') { L(s, About, 0); L(s, Status, 0); Changed(s); }
     }
 
@@ -119,37 +147,48 @@ internal static class HomeView
     }
 
     private static void Select(uint s, int delta)
-    { L(s, Selection, (uint)(((int)L(s, Selection) + delta + 3) % 3)); Changed(s); }
+    {
+        var count = (int)TileCount(s);
+        var next = (int)L(s, Selection) + delta;
+        if (next < 0) next = count - 1;
+        else if (next >= count) next = 0;
+        L(s, Selection, (uint)next); Changed(s);
+    }
 
     internal static void Mouse(uint s, uint code, int x, int y)
     {
-        var hit = Hit(x, y);
+        var hit = Hit(s, x, y);
         if (code == 0x68)
         {
             L(s, Pressed, hit);
-            if (hit < 3) { L(s, Selection, hit); Changed(s); }
+            if (hit < TileCount(s)) { L(s, Selection, hit); Changed(s); }
         }
         else if (code == 0xE8)
         {
             if (hit == L(s, Pressed))
-            { if (hit < 3) Activate(s, hit); else if (hit == 3) EditorView.RequestQuit(s); }
+            { if (hit < TileCount(s)) Activate(s, hit); else if (hit == ConsoleButton) EditorView.RequestQuit(s); }
             L(s, Pressed, uint.MaxValue);
         }
     }
 
-    private static uint Hit(int x, int y)
+    private static uint Hit(uint s, int x, int y)
     {
         if (y >= 64 && y <= 139)
-            for (var i = 0u; i < 3; i++)
-            { var left = 16 + (int)i * 200; if (x >= left && x <= left + 183) return i; }
-        if (x >= 520 && x <= 604 && y >= 201 && y <= 222) return 3;
+            for (var i = 0u; i < TileCount(s); i++)
+            { var left = TileLeft(s, i); if (x >= left && x <= left + TileWidth(s)) return i; }
+        if (x >= 520 && x <= 604 && y >= 201 && y <= 222) return ConsoleButton;
         return uint.MaxValue;
     }
 
     private static void Activate(uint s, uint item, uint opener = 0)
     {
-        L(s, Selection, item); L(s, Status, item + 1); L(s, About, item == 2 ? 1u : 0u); Changed(s);
+        L(s, Selection, item); L(s, Status, item < GameTile ? item + 1 : 0); L(s, About, item == 2 ? 1u : 0u); Changed(s);
         if (item == 0) FilesView.Open(s);
         else if (item == 1) EditorView.Show(s, opener);
+        else if (item == GameTile)
+        {
+            L(s, Status, DesktopGame.Play(L(s, Dos)) ? 0u : GameFailed);
+            L(s, Dirty, 2);
+        }
     }
 }
