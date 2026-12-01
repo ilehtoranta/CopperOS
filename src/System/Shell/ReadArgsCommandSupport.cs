@@ -139,8 +139,8 @@ internal static class ReadArgsCommandSupport
         out uint templateLength)
         where TPlatform : struct, IShellPlatform
     {
-        var data = GetTemplate(template);
-        templateLength = data.Length;
+        var text = GetTemplate(template);
+        templateLength = GetLength(text);
         resultArray = APTR.Null;
         var templateBytes = templateLength + 1;
         if (buffer.IsNull || resultBytes == 0 ||
@@ -158,7 +158,7 @@ internal static class ReadArgsCommandSupport
         if (padding > remaining || resultBytes > remaining - padding)
             return false;
 
-        Write(ref platform, buffer, data);
+        Write(ref platform, buffer, text, templateLength);
         resultArray = APTR.FromPointer(resultAddress + padding);
         return true;
     }
@@ -171,68 +171,73 @@ internal static class ReadArgsCommandSupport
         out uint templateLength)
         where TPlatform : struct, IShellPlatform
     {
-        var data = GetTemplate(template);
-        templateLength = data.Length;
+        var text = GetTemplate(template);
+        templateLength = GetLength(text);
         var templateBytes = templateLength + 1;
         if (buffer.IsNull || capacity < templateBytes ||
             buffer.Raw > uint.MaxValue - capacity ||
             !platform.IsMapped(buffer, capacity))
             return false;
-        Write(ref platform, buffer, data);
+        Write(ref platform, buffer, text, templateLength);
         return true;
     }
 
-    private readonly struct TemplateData(TemplateText text, uint length)
+    // A length word precedes each NUL-terminated template and keeps its text word aligned.
+    private static TemplateText GetTemplate(ReadArgsCommandTemplate template) => template switch
     {
-        public readonly TemplateText Text = text;
-        public readonly uint Length = length;
-    }
-
-    private static TemplateData GetTemplate(ReadArgsCommandTemplate template) => template switch
-    {
-        ReadArgsCommandTemplate.Empty => new("", 0),
-        ReadArgsCommandTemplate.Stack => new("SIZE/N", 6),
-        ReadArgsCommandTemplate.Failat => new("RCLIM/N", 7),
-        ReadArgsCommandTemplate.Fault => new("ERROR/N/M", 9),
-        ReadArgsCommandTemplate.Quit => new("RC/N", 4),
-        ReadArgsCommandTemplate.Name => new("NAME/A", 6),
-        ReadArgsCommandTemplate.Cls => new("RESET/S", 7),
-        ReadArgsCommandTemplate.Unsetenv => new("NAME/A,SAVE/S", 13),
-        ReadArgsCommandTemplate.UnsetenvOptional => new("NAME,SAVE/S", 11),
-        ReadArgsCommandTemplate.UnsetOptional => new("NAME", 4),
-        ReadArgsCommandTemplate.Set => new("NAME/A,STRING/F", 15),
-        ReadArgsCommandTemplate.SetOptional => new("NAME,STRING/F", 13),
-        ReadArgsCommandTemplate.Setenv => new("NAME/A,SAVE/S,STRING/F", 22),
-        ReadArgsCommandTemplate.SetenvOptional => new("NAME,SAVE/S,STRING/F", 20),
-        ReadArgsCommandTemplate.Alias => new("NAME,STRING/F", 13),
-        ReadArgsCommandTemplate.Ask => new("PROMPT/A/F", 10),
-        ReadArgsCommandTemplate.Prompt => new("PROMPT/F", 8),
-        ReadArgsCommandTemplate.Lab => new("LABEL", 5),
-        ReadArgsCommandTemplate.Dir => new("DIR", 3),
-        ReadArgsCommandTemplate.Unalias => new("NAME", 4),
-        ReadArgsCommandTemplate.Skip => new("LABEL,BACK/S", 12),
-        ReadArgsCommandTemplate.Path => new("PATH/M,ADD/S,SHOW/S,RESET/S,REMOVE/S,QUIET/S", 44),
-        ReadArgsCommandTemplate.If => new("NOT/S,WARN/S,ERROR/S,FAIL/S,,EQ/K,GT/K,GE/K,VAL/S,EXISTS/K,NOREQ/S", 66),
-        ReadArgsCommandTemplate.Run => new("DETACH/S,QUIET/S,STACK/K/N,PRI/K/N,COMMAND/F", 44),
-        ReadArgsCommandTemplate.Resident => new("NAME,FILE,ALIAS/K,REMOVE/S,ADD/S,REPLACE/S,PURE=FORCE/S,SYSTEM/S,DEFER/S", 72),
-        ReadArgsCommandTemplate.NewShell => new("WINDOW,FROM", 11),
-        ReadArgsCommandTemplate.Echo => new("MESSAGE/M,NOLINE/S,FIRST/K/N,LEN/K/N,TO/K", 41),
-        _ => default,
+        ReadArgsCommandTemplate.Empty => (TemplateText)"\0\u0000",
+        ReadArgsCommandTemplate.Stack => (TemplateText)"\0\u0006SIZE/N",
+        ReadArgsCommandTemplate.Failat => (TemplateText)"\0\u0007RCLIM/N",
+        ReadArgsCommandTemplate.Fault => (TemplateText)"\0\u0009ERROR/N/M",
+        ReadArgsCommandTemplate.Quit => (TemplateText)"\0\u0004RC/N",
+        ReadArgsCommandTemplate.Name => (TemplateText)"\0\u0006NAME/A",
+        ReadArgsCommandTemplate.Cls => (TemplateText)"\0\u0007RESET/S",
+        ReadArgsCommandTemplate.Unsetenv => (TemplateText)"\0\u000dNAME/A,SAVE/S",
+        ReadArgsCommandTemplate.UnsetenvOptional => (TemplateText)"\0\u000bNAME,SAVE/S",
+        ReadArgsCommandTemplate.UnsetOptional => (TemplateText)"\0\u0004NAME",
+        ReadArgsCommandTemplate.Set => (TemplateText)"\0\u000fNAME/A,STRING/F",
+        ReadArgsCommandTemplate.SetOptional => (TemplateText)"\0\u000dNAME,STRING/F",
+        ReadArgsCommandTemplate.Setenv => (TemplateText)"\0\u0016NAME/A,SAVE/S,STRING/F",
+        ReadArgsCommandTemplate.SetenvOptional => (TemplateText)"\0\u0014NAME,SAVE/S,STRING/F",
+        ReadArgsCommandTemplate.Alias => (TemplateText)"\0\u000dNAME,STRING/F",
+        ReadArgsCommandTemplate.Ask => (TemplateText)"\0\u000aPROMPT/A/F",
+        ReadArgsCommandTemplate.Prompt => (TemplateText)"\0\u0008PROMPT/F",
+        ReadArgsCommandTemplate.Lab => (TemplateText)"\0\u0005LABEL",
+        ReadArgsCommandTemplate.Dir => (TemplateText)"\0\u0003DIR",
+        ReadArgsCommandTemplate.Unalias => (TemplateText)"\0\u0004NAME",
+        ReadArgsCommandTemplate.Skip => (TemplateText)"\0\u000cLABEL,BACK/S",
+        ReadArgsCommandTemplate.Path => (TemplateText)"\0\u002cPATH/M,ADD/S,SHOW/S,RESET/S,REMOVE/S,QUIET/S",
+        ReadArgsCommandTemplate.If => (TemplateText)"\0\u0042NOT/S,WARN/S,ERROR/S,FAIL/S,,EQ/K,GT/K,GE/K,VAL/S,EXISTS/K,NOREQ/S",
+        ReadArgsCommandTemplate.Run => (TemplateText)"\0\u002cDETACH/S,QUIET/S,STACK/K/N,PRI/K/N,COMMAND/F",
+        ReadArgsCommandTemplate.Resident => (TemplateText)"\0\u0048NAME,FILE,ALIAS/K,REMOVE/S,ADD/S,REPLACE/S,PURE=FORCE/S,SYSTEM/S,DEFER/S",
+        ReadArgsCommandTemplate.NewShell => (TemplateText)"\0\u000bWINDOW,FROM",
+        ReadArgsCommandTemplate.Echo => (TemplateText)"\0\u0029MESSAGE/M,NOLINE/S,FIRST/K/N,LEN/K/N,TO/K",
+        _ => default!,
     };
 
-    private static void Write<TPlatform>(ref TPlatform platform, APTR buffer, TemplateData template)
+    private static unsafe uint GetLength(TemplateText text)
+    {
+#if COPPEROS_NATIVE_SHELL
+        var counted = (ushort*)CString.ToUInt32(text);
+        return counted == null ? 0u : *counted;
+#else
+        return text is null ? 0u : text[1];
+#endif
+    }
+
+    private static void Write<TPlatform>(
+        ref TPlatform platform, APTR buffer, TemplateText text, uint length)
         where TPlatform : struct, IShellPlatform
     {
 #if COPPEROS_NATIVE_SHELL
-        var address = APTR.FromPointer(CString.ToUInt32(template.Text));
-        if (address.IsNotNull)
-            platform.Copy(address, buffer, template.Length + 1);
+        var address = CString.ToUInt32(text);
+        if (address != 0)
+            platform.Copy(APTR.FromPointer(address + sizeof(ushort)), buffer, length + 1);
 #else
-        var text = template.Text;
         if (text is null) return;
-        for (var index = 0; index < text.Length; index++)
-            platform.WriteUInt8(buffer, index, (byte)text[index]);
-        platform.WriteUInt8(buffer, text.Length, 0);
+        for (var index = 0; index < (int)length; index++)
+            platform.WriteUInt8(buffer, index, (byte)text[index + sizeof(ushort)]);
+        platform.WriteUInt8(buffer, (int)length, 0);
 #endif
     }
 
