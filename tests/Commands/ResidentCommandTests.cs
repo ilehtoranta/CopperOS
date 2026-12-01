@@ -9,6 +9,7 @@ public sealed class ResidentCommandTests
     [InlineData(0, "Test                -1\n")]
     [InlineData(1, "Test                 0\n")]
     [InlineData(12, "Test                11\n")]
+    [InlineData(int.MaxValue, "Test              2147483646\n")]
     [InlineData(-1, "Test              SYSTEM\n")]
     [InlineData(-2, "Test              INTERNAL\n")]
     public void Resident_listing_formats_the_raw_use_count(int count, string expected)

@@ -33,12 +33,8 @@ internal static class PublicShellResidentMutation
         var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 50);
         if (dos.IsNull) return false;
         var success = false;
-        if (request.Name.IsNull || request.NameLength == 0 ||
-            !memory.IsMapped(request.Name, request.NameLength + 1) ||
-            memory.ReadUInt8(request.Name, (int)request.NameLength) != 0 ||
-            request.File.IsNull || request.FileLength == 0 ||
-            !memory.IsMapped(request.File, request.FileLength + 1) ||
-            memory.ReadUInt8(request.File, (int)request.FileLength) != 0)
+        if (!IsTerminated(ref memory, request.Name, request.NameLength) ||
+            !IsTerminated(ref memory, request.File, request.FileLength))
             PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
         else if (CheckFile(ref memory, dos, request.File, true, out var pure) &&
             AdmitDeferred(dos, request.Output, pure, request.Force != 0))
@@ -62,15 +58,11 @@ internal static class PublicShellResidentMutation
         var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
         if (dos.IsNull) return false;
         var success = false;
-        if (request.Name.IsNull || request.NameLength == 0 ||
-            !memory.IsMapped(request.Name, request.NameLength + 1) ||
-            memory.ReadUInt8(request.Name, (int)request.NameLength) != 0)
+        if (!IsTerminated(ref memory, request.Name, request.NameLength))
             PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
         else if (request.Remove != 0)
             success = Remove(ref memory, dos, request.Name);
-        else if (request.File.IsNull || request.FileLength == 0 ||
-            !memory.IsMapped(request.File, request.FileLength + 1) ||
-            memory.ReadUInt8(request.File, (int)request.FileLength) != 0)
+        else if (!IsTerminated(ref memory, request.File, request.FileLength))
             PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
         else if (CheckFile(ref memory, dos, request.File, request.Force != 0, out _))
         {
@@ -94,7 +86,10 @@ internal static class PublicShellResidentMutation
         return success;
     }
 
-    private static bool CheckFile(ref CopperSharpNativeDosPlatform memory,
+    private static unsafe bool IsTerminated(ref CopperSharpNativeDosPlatform memory, APTR text, uint length) =>
+        text.IsNotNull && length != 0 && memory.IsMapped(text, length + 1) && ((byte*)text.Raw)[length] == 0;
+
+    private static unsafe bool CheckFile(ref CopperSharpNativeDosPlatform memory,
         APTR dos, APTR path, bool force, out bool pure)
     {
         pure = false;
@@ -109,8 +104,9 @@ internal static class PublicShellResidentMutation
         }
         var examined = PublicShellPathVectors.Examine(dos, file, info) != 0;
         var error = PublicShellFileServices.GetError(dos);
-        pure = examined && (DosFileInfoBlockCodec.ReadProtection(ref memory, info) & (int)FileProtection.Pure) != 0;
-        var valid = examined && DosFileInfoBlockCodec.ReadDirEntryType(ref memory, info) < 0 &&
+        var metadata = (FileInfoBlock*)info.Raw;
+        pure = examined && (metadata->Protection & (int)FileProtection.Pure) != 0;
+        var valid = examined && metadata->DirEntryType < 0 &&
             (force || pure);
         memory.FreeGuest(info, FileInfoBlock.SizeInBytes);
         PublicShellFileServices.UnLock(dos, file);
@@ -133,7 +129,7 @@ internal static class PublicShellResidentMutation
         return WriteForceWarning(dos, output);
     }
 
-    private static bool WriteForceWarning(APTR dos, BPTR output)
+    private static unsafe bool WriteForceWarning(APTR dos, BPTR output)
     {
         if (output.IsNull)
         {
@@ -142,7 +138,8 @@ internal static class PublicShellResidentMutation
         }
         var message = APTR.FromPointer(CString.ToUInt32("Warning: forced resident is unsafe.\n"));
         var length = 0u;
-        while (APTR.ReadUInt8(message, (int)length) != 0) length++;
+        var bytes = (byte*)message.Raw;
+        while (bytes[length] != 0) length++;
         if (PublicShellFileServices.Write(dos, output, message, length) == (int)length)
         {
             PublicShellFileServices.SetError(dos, DOS.Error.None);
@@ -153,13 +150,14 @@ internal static class PublicShellResidentMutation
         return false;
     }
 
-    private static bool Publish(ref CopperSharpNativeDosPlatform memory, APTR dos,
+    private static unsafe bool Publish(ref CopperSharpNativeDosPlatform memory, APTR dos,
         APTR name, ref BPTR image, bool add, bool requireExisting, bool system)
     {
         var success = false;
         var error = DOS.Error.None;
         global::Amiga.Exec.Forbid();
         var old = add ? APTR.Null : PublicShellResidentVectors.FindSegment(dos, name, APTR.Null, 0);
+        var oldEntry = (Segment*)old.Raw;
         // V40 treats a matching system entry as an existing name for explicit
         // REPLACE, but keeps it and publishes a new entry alongside it.
         var existingSystem = !add && old.IsNull
@@ -167,7 +165,7 @@ internal static class PublicShellResidentMutation
         if (old.IsNull && existingSystem.IsNull && !add && requireExisting)
             error = DOS.Error.ObjectNotFound;
         else if (old.IsNotNull && (!DosSegmentCodec.IsMapped(ref memory, old) ||
-            DosSegmentCodec.ReadUseCount(ref memory, old) != 1))
+            oldEntry->UseCount != 1))
             error = DOS.Error.ObjectInUse;
         else if (PublicShellResidentVectors.AddSegment(dos, name, image, system ? -1 : 1) == 0)
             error = (DOS.Error)PublicShellFileServices.GetError(dos);
@@ -181,19 +179,19 @@ internal static class PublicShellResidentMutation
                 // Publish first while scheduling is forbidden: an allocation failure
                 // leaves the old entry intact and no process can see the temporary pair.
                 var added = PublicShellResidentVectors.FindSegment(dos, name, APTR.Null, 0);
-                DosSegmentCodec.WriteUseCount(ref memory, old, 0);
+                oldEntry->UseCount = 0;
                 if (PublicShellResidentVectors.RemSegment(dos, old) != 0)
                     success = true;
                 else
                 {
                     error = (DOS.Error)PublicShellFileServices.GetError(dos);
-                    DosSegmentCodec.WriteUseCount(ref memory, old, 1);
+                    oldEntry->UseCount = 1;
                     // SYSTEM entries are permanent. Their negative use count
                     // must not be changed, even if DOS unexpectedly refuses
                     // to remove an unlocked old entry.
                     if (!system && added.IsNotNull && added != old)
                     {
-                        DosSegmentCodec.WriteUseCount(ref memory, added, 0);
+                        ((Segment*)added.Raw)->UseCount = 0;
                         _ = PublicShellResidentVectors.RemSegment(dos, added);
                     }
                 }
@@ -205,27 +203,28 @@ internal static class PublicShellResidentMutation
         return success;
     }
 
-    private static bool Remove(ref CopperSharpNativeDosPlatform memory, APTR dos, APTR name)
+    private static unsafe bool Remove(ref CopperSharpNativeDosPlatform memory, APTR dos, APTR name)
     {
         var success = false;
         var error = DOS.Error.None;
         global::Amiga.Exec.Forbid();
         var entry = PublicShellResidentVectors.FindSegment(dos, name, APTR.Null, 0);
+        var segment = (Segment*)entry.Raw;
         if (entry.IsNull)
         {
             var systemEntry = PublicShellResidentVectors.FindSegment(dos, name, APTR.Null, 1);
             error = systemEntry.IsNull ? DOS.Error.ObjectNotFound : DOS.Error.ObjectInUse;
         }
-        else if (!DosSegmentCodec.IsMapped(ref memory, entry) || DosSegmentCodec.ReadUseCount(ref memory, entry) != 1)
+        else if (!DosSegmentCodec.IsMapped(ref memory, entry) || segment->UseCount != 1)
             error = DOS.Error.ObjectInUse;
         else
         {
-            DosSegmentCodec.WriteUseCount(ref memory, entry, 0);
+            segment->UseCount = 0;
             success = PublicShellResidentVectors.RemSegment(dos, entry) != 0;
             if (!success)
             {
                 error = (DOS.Error)PublicShellFileServices.GetError(dos);
-                DosSegmentCodec.WriteUseCount(ref memory, entry, 1);
+                segment->UseCount = 1;
             }
         }
         global::Amiga.Exec.Permit();
@@ -234,7 +233,7 @@ internal static class PublicShellResidentMutation
         return success;
     }
 
-    private static void WriteFailure(ref CopperSharpNativeDosPlatform memory,
+    private static unsafe void WriteFailure(ref CopperSharpNativeDosPlatform memory,
         APTR dos, BPTR output, int error)
     {
         if (output.IsNull || error == 0) return;
@@ -243,10 +242,11 @@ internal static class PublicShellResidentMutation
         if (buffer.IsNull) return;
         _ = PublicShellFaultVectors.Fault(dos, error, APTR.Null, buffer, (int)size - 1);
         var length = 0u;
-        if (memory.ReadUInt8(buffer) is >= (byte)'A' and <= (byte)'Z')
-            memory.WriteUInt8(buffer, 0, (byte)(memory.ReadUInt8(buffer) + 32));
-        while (length + 1 < size && memory.ReadUInt8(buffer, (int)length) != 0) length++;
-        memory.WriteUInt8(buffer, (int)length++, (byte)'\n');
+        var bytes = (byte*)buffer.Raw;
+        var first = *bytes;
+        if (first is >= (byte)'A' and <= (byte)'Z') *bytes = (byte)(first + 32);
+        while (length + 1 < size && bytes[length] != 0) length++;
+        bytes[length++] = (byte)'\n';
         _ = PublicShellFileServices.Write(dos, output, buffer, length);
         memory.FreeGuest(buffer, size);
     }

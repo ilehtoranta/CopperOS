@@ -50,7 +50,7 @@ internal static class PublicShellResidentListing
             var buffer = (OutputBuffer*)Context.Raw;
             if (handle != buffer->Output || (buffer->Count == OutputBytes && !Drain())) return -1;
             var count = buffer->Count;
-            APTR.WriteUInt8(APTR.FromPointer((uint)buffer->Bytes), (int)count, value);
+            buffer->Bytes[count] = value;
             buffer->Count = count + 1;
             return value;
         }
@@ -223,8 +223,8 @@ internal static class PublicShellResidentListing
         {
             if (!DosSegmentCodec.IsMapped(ref memory, current)) return 2;
             var segment = (Segment*)current.Raw;
-            var name = DosSegmentCodec.NameAddress(current);
-            var length = (uint)APTR.ReadUInt8(name, 0);
+            var name = APTR.FromPointer((uint)segment->Name);
+            var length = (uint)segment->Name[0];
             if (!memory.IsMapped(name, length + 1)) return 2;
             var size = EntryBytes(length);
             if (used > capacity || size > capacity - used) return 1;

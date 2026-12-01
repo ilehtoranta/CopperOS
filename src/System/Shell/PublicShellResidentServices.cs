@@ -23,7 +23,7 @@ internal static class PublicShellResidentServices
         return library->Version >= 50 && library->NegativeSize >= negativeSize;
     }
 
-    public static bool Contains<TMemory>(ref TMemory memory, APTR dos, APTR name,
+    public static unsafe bool Contains<TMemory>(ref TMemory memory, APTR dos, APTR name,
         bool ignoreInternal = false)
         where TMemory : struct, IAmigaGuestMemory
     {
@@ -31,9 +31,9 @@ internal static class PublicShellResidentServices
         var found = PublicShellResidentVectors.FindSegment(dos, name, APTR.Null, 0);
         if (found.IsNull) found = PublicShellResidentVectors.FindSegment(dos, name, APTR.Null, 1);
         var usable = false;
-        if (found.IsNotNull && DosSegmentCodec.IsMapped(ref memory, found))
+        if (DosSegmentCodec.IsMapped(ref memory, found))
         {
-            var count = DosSegmentCodec.ReadUseCount(ref memory, found);
+            var count = ((Segment*)found.Raw)->UseCount;
             usable = count != -1 && count > -999 && (!ignoreInternal || count != -2);
         }
         global::Amiga.Exec.Permit();
@@ -71,7 +71,7 @@ internal static class PublicShellResidentServices
         return segment;
     }
 
-    private static BPTR FindAndAcquire<TMemory>(ref TMemory memory,
+    private static unsafe BPTR FindAndAcquire<TMemory>(ref TMemory memory,
         APTR dos, APTR name, out APTR resident, out bool needsLoad, out int system)
         where TMemory : struct, IAmigaGuestMemory
     {
@@ -85,10 +85,11 @@ internal static class PublicShellResidentServices
             system = 1;
             found = PublicShellResidentVectors.FindSegment(dos, name, APTR.Null, 1);
         }
-        if (found.IsNotNull && DosSegmentCodec.IsMapped(ref memory, found))
+        if (DosSegmentCodec.IsMapped(ref memory, found))
         {
-            var useCount = DosSegmentCodec.ReadUseCount(ref memory, found);
-            var candidate = DosSegmentCodec.ReadSegmentList(ref memory, found);
+            var entry = (Segment*)found.Raw;
+            var useCount = entry->UseCount;
+            var candidate = entry->SegmentList;
             // -1 is a DOS system module, -999 is disabled; negative command
             // counts are permanent and must never be modified.
             if (useCount == -1 || useCount <= -999 || useCount == int.MaxValue)
@@ -100,7 +101,7 @@ internal static class PublicShellResidentServices
             }
             else
             {
-                if (useCount >= 0) DosSegmentCodec.WriteUseCount(ref memory, found, useCount + 1);
+                if (useCount >= 0) entry->UseCount = useCount + 1;
                 resident = found;
                 result = candidate;
                 error = DOS.Error.None;
@@ -112,15 +113,16 @@ internal static class PublicShellResidentServices
         return result;
     }
 
-    public static void Release<TMemory>(ref TMemory memory, APTR resident)
+    public static unsafe void Release<TMemory>(ref TMemory memory, APTR resident)
         where TMemory : struct, IAmigaGuestMemory
     {
         if (resident.IsNull) return;
         global::Amiga.Exec.Forbid();
         if (DosSegmentCodec.IsMapped(ref memory, resident))
         {
-            var count = DosSegmentCodec.ReadUseCount(ref memory, resident);
-            if (count > 0) DosSegmentCodec.WriteUseCount(ref memory, resident, count - 1);
+            var entry = (Segment*)resident.Raw;
+            var count = entry->UseCount;
+            if (count > 0) entry->UseCount = count - 1;
         }
         global::Amiga.Exec.Permit();
     }

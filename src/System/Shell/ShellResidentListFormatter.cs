@@ -35,12 +35,19 @@ public static class ShellResidentListFormatter
             Word(ref platform, output, 0x2e6b6579, 4) && InternalSuffix(ref platform, output, 4);
     }
 
-    public static bool WriteEntry<TPlatform>(ref TPlatform platform, BPTR output,
+    public static unsafe bool WriteEntry<TPlatform>(ref TPlatform platform, BPTR output,
         APTR name, uint length, int useCount) where TPlatform : struct, IShellResidentListWriter
     {
         if (name.IsNull || !platform.IsMapped(name, length)) return false;
         for (var i = 0u; i < length; i++)
-            if (platform.WriteByte(output, platform.ReadUInt8(name, (int)i)) < 0) return false;
+        {
+#if COPPEROS_NATIVE_SHELL
+            var character = ((byte*)name.Raw)[i];
+#else
+            var character = platform.ReadUInt8(name, (int)i);
+#endif
+            if (platform.WriteByte(output, character) < 0) return false;
+        }
         if (useCount == -2) return InternalSuffix(ref platform, output, length);
         if (!Spaces(ref platform, output, length < 18 ? 18 - length : 0)) return false;
         if (useCount == -1)
@@ -48,12 +55,12 @@ public static class ShellResidentListFormatter
         if (useCount < 0) return false;
         // The Shell owns one use of an admitted resident; V40 displays the
         // count above that ownership, including -1 for an AddSegment count 0.
-        var value = useCount == 0 ? 1u : (uint)(useCount - 1);
-        var digits = useCount == 0 ? 2u : 1u;
-        for (var n = value; n >= 10; n /= 10) digits++;
-        return Spaces(ref platform, output, digits < 4 ? 4 - digits : 0) &&
-            (useCount != 0 || platform.WriteByte(output, (byte)'-') >= 0) &&
-            Number(ref platform, output, value) && platform.WriteByte(output, (byte)'\n') >= 0;
+        byte* text = stackalloc byte[ShellDecimalText.StorageBytes];
+        var digits = ShellDecimalText.Write(text, useCount - 1);
+        if (!Spaces(ref platform, output, digits < 4 ? 4 - digits : 0)) return false;
+        for (var i = 0u; i < digits; i++)
+            if (platform.WriteByte(output, text[i]) < 0) return false;
+        return platform.WriteByte(output, (byte)'\n') >= 0;
     }
 
     private static bool InternalSuffix<TPlatform>(ref TPlatform platform, BPTR output, uint length)
@@ -74,25 +81,6 @@ public static class ShellResidentListFormatter
     {
         for (var i = 0u; i < count; i++)
             if (platform.WriteByte(output, (byte)(value >> (int)(24 - i * 8))) < 0) return false;
-        return true;
-    }
-
-    private static bool Number<TPlatform>(ref TPlatform platform, BPTR output, uint value)
-        where TPlatform : struct, IShellResidentListWriter
-    {
-        var place = 1_000_000_000u;
-        var started = false;
-        do
-        {
-            byte digit = 0;
-            while (digit < 9 && value >= place) { value -= place; digit++; }
-            if (started || digit != 0 || place == 1)
-            {
-                if (platform.WriteByte(output, (byte)('0' + digit)) < 0) return false;
-                started = true;
-            }
-            place /= 10;
-        } while (place != 0);
         return true;
     }
 }
