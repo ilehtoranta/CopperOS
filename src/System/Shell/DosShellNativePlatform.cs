@@ -48,22 +48,27 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public APTR CurrentRunnerProcess() => global::Amiga.Exec.FindTask(CString.FromPointer(0));
 	public APTR CurrentVariableProcess() => CurrentRunnerProcess();
 	public void SetVariableListError(DOS.Error error) => _ = SetShellError(error);
-	internal uint CurrentShellNumber(APTR cli)
+	private unsafe Process* CurrentProcessForCli(APTR cli)
 	{
 		var dos = CreateDos();
-		var task = CurrentRunnerProcess();
-		if (cli.IsNull || task.IsNull || !DosProcessCodec.IsMapped(ref dos, task) ||
-			DosProcessCodec.ReadCommandLineInterface(ref dos, task).Address != cli) return 0;
-		var number = DosProcessCodec.ReadTaskNumber(ref dos, task);
+		var address = CurrentRunnerProcess();
+		if (cli.IsNull || address.IsNull || !DosProcessCodec.IsMapped(ref dos, address))
+			return null;
+		var process = (Process*)address.Raw;
+		return process->CommandLineInterface.Address == cli ? process : null;
+	}
+	internal unsafe uint CurrentShellNumber(APTR cli)
+	{
+		var process = CurrentProcessForCli(cli);
+		if (process == null) return 0;
+		var number = process->TaskNumber;
 		return number > 0 ? unchecked((uint)number) : 0;
 	}
-	internal bool TryCurrentScriptProcess(APTR cli, out BPTR directory, out BPTR error)
+	internal unsafe bool TryCurrentScriptProcess(APTR cli, out BPTR directory, out BPTR error)
 	{
 		directory = BPTR.Null; error = BPTR.Null;
-		var dos = CreateDos();
-		var process = CurrentRunnerProcess();
-		if (cli.IsNull || process.IsNull || !DosProcessCodec.IsMapped(ref dos, process) ||
-			DosProcessCodec.ReadCommandLineInterface(ref dos, process).Address != cli) return false;
+		var process = CurrentProcessForCli(cli);
+		if (process == null) return false;
 		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
 		if (library.IsNull) return false;
 		var savedError = PublicShellFileServices.GetError(library);
@@ -71,7 +76,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		// lock is duplicated or released, including the valid zero root lock.
 		directory = PublicShellPathVectors.CurrentDir(library, BPTR.Null);
 		_ = PublicShellPathVectors.CurrentDir(library, directory);
-		error = DosProcessCodec.ReadCurrentError(ref dos, process);
+		error = process->CurrentError;
 		if (error.IsNull) error = PublicShellFileServices.Output(library);
 		PublicShellFileServices.SetError(library, (DOS.Error)savedError);
 		global::Amiga.Exec.CloseLibrary(library);
@@ -373,10 +378,9 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			ShellRunnerBinding.TryRemoveFrame(ref this, cli, frame);
 	}
 
-	public bool TryRequestShellControl(APTR cli, ShellControlAction action,
+	public unsafe bool TryRequestShellControl(APTR cli, ShellControlAction action,
 		int returnCode)
 	{
-		var dos = CreateDos();
 		if (!TryFindFrame(cli, out var frame)) return false;
 		if (action == ShellControlAction.Else)
 			return ShellScriptControlTransitions.TryElse(ref this, frame);
@@ -402,7 +406,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		// The frame is freed at completion. Preserve an explicit Shell exit in
 		// the CLI so the startup owner does not open another interactive reader.
 		if (action is ShellControlAction.EndCli or ShellControlAction.EndShell)
-			DosCommandLineInterfaceCodec.WriteInteractive(ref dos, cli, 0);
+			((CommandLineInterface*)cli.Raw)->Interactive = 0;
 		return true;
 	}
 
@@ -617,7 +621,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var input = currentInput.IsNotNull ? currentInput : standardInput;
 		if (input.IsNull)
 		{
-			DosCommandLineInterfaceCodec.WriteInteractive(ref dos, cli, 0);
+			commandLine->Interactive = 0;
 			return ShellScriptExecutionStatus.Failed;
 		}
 		// CliInitRun can supply a separate command stream. Commands still receive
@@ -625,7 +629,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var commandInput = standardInput.IsNotNull ? standardInput : input;
 		var status = StartScriptRunner(cli, input, commandInput, 0, APTR.Null, 0,
 			APTR.Null, 0, out result, out var started);
-		if (!started) DosCommandLineInterfaceCodec.WriteInteractive(ref dos, cli, 0);
+		if (!started) commandLine->Interactive = 0;
 		return status;
 	}
 
@@ -812,8 +816,8 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 				return ShellScriptExecutionStatus.Failed;
 			}
 			_ = SetShellError(DOS.Error.None);
-			DosCommandLineInterfaceCodec.WriteCurrentInput(ref dos, cli, readerInput);
-			DosCommandLineInterfaceCodec.WriteInteractive(ref dos, cli, 0);
+			commandLine->CurrentInput = readerInput;
+			commandLine->Interactive = 0;
 		}
 		started = true;
 		return RunScriptRunner(runner, out result);
@@ -973,11 +977,9 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
             // CD and external commands may replace and release the Process's
             // directory lock. The frame only borrows it, so refresh it before
             // passing the directory to the next command.
-            var process = CurrentRunnerProcess();
-            if (process.IsNull || !DosProcessCodec.IsMapped(ref dos, process) ||
-                DosProcessCodec.ReadCommandLineInterface(ref dos, process).Address != stored.Cli ||
-                !ShellScriptFrameCodec.TrySetCurrentDirectory(ref this, stored.Frame,
-                    ((Process*)process.Raw)->CurrentDirectory))
+            var process = CurrentProcessForCli(stored.Cli);
+            if (process == null || !ShellScriptFrameCodec.TrySetCurrentDirectory(
+                    ref this, stored.Frame, process->CurrentDirectory))
             {
                 ReleaseBoundRunner(runner, stored.Cli, stored.Frame);
                 _ = SetShellError(DOS.Error.ObjectWrongType);
@@ -1707,7 +1709,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		return false;
 	}
 
-	public bool TryPublishCommandDiagnostics(APTR cli,
+	public unsafe bool TryPublishCommandDiagnostics(APTR cli,
 		in ShellCommandDiagnostics diagnostics)
 	{
 		var dos = CreateDos();
@@ -1718,8 +1720,9 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		}
 		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
 		if (library.IsNull) return false;
-		DosCommandLineInterfaceCodec.WriteReturnCode(ref dos, cli, diagnostics.ReturnCode);
-		DosCommandLineInterfaceCodec.WriteResult2(ref dos, cli, diagnostics.IoError);
+		var commandLine = (CommandLineInterface*)cli.Raw;
+		commandLine->ReturnCode = diagnostics.ReturnCode;
+		commandLine->Result2 = diagnostics.IoError;
 		PublicShellFileServices.SetError(library, (DOS.Error)diagnostics.IoError);
 		global::Amiga.Exec.CloseLibrary(library);
 		return true;
