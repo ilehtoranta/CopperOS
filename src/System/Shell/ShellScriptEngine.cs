@@ -102,6 +102,20 @@ internal enum ShellScriptPromptProgress : uint
 /// </summary>
 public struct ShellScriptStepWorkspace
 {
+    internal APTR _line;
+    internal uint _lineCapacity;
+    internal APTR _commandName;
+    internal uint _commandNameCapacity;
+    internal ShellCommandWorkspace _commandWorkspace;
+    internal ShellRedirectionWorkspace _redirection;
+    internal ShellScriptAliasWorkspace _aliasExpansion;
+    internal ShellScriptLookupWorkspace _lookup;
+    internal uint _shellNumber;
+    internal APTR _promptTemplate;
+    internal uint _promptTemplateCapacity;
+    internal APTR _promptCapturePath;
+    internal uint _promptCapturePathCapacity;
+
     public ShellScriptStepWorkspace(
         APTR line,
         uint lineCapacity,
@@ -196,22 +210,22 @@ public struct ShellScriptStepWorkspace
 		PromptCapturePathCapacity = 0;
     }
 
-    public APTR Line { get; set; }
-    public uint LineCapacity { get; set; }
-    public APTR CommandName { get; set; }
-    public uint CommandNameCapacity { get; set; }
-    public ShellCommandWorkspace CommandWorkspace { get; set; }
-    public ShellRedirectionWorkspace Redirection { get; set; }
-    public ShellScriptAliasWorkspace AliasExpansion { get; set; }
-    public ShellScriptLookupWorkspace Lookup { get; set; }
+    public APTR Line { readonly get => _line; set => _line = value; }
+    public uint LineCapacity { readonly get => _lineCapacity; set => _lineCapacity = value; }
+    public APTR CommandName { readonly get => _commandName; set => _commandName = value; }
+    public uint CommandNameCapacity { readonly get => _commandNameCapacity; set => _commandNameCapacity = value; }
+    public ShellCommandWorkspace CommandWorkspace { readonly get => _commandWorkspace; set => _commandWorkspace = value; }
+    public ShellRedirectionWorkspace Redirection { readonly get => _redirection; set => _redirection = value; }
+    public ShellScriptAliasWorkspace AliasExpansion { readonly get => _aliasExpansion; set => _aliasExpansion = value; }
+    public ShellScriptLookupWorkspace Lookup { readonly get => _lookup; set => _lookup = value; }
     /// <summary>Public CLI number used by Execute's &lt;$$&gt; substitution.</summary>
-    public uint ShellNumber { get; set; }
+    public uint ShellNumber { readonly get => _shellNumber; set => _shellNumber = value; }
 	/// <summary>Runner-owned stable snapshot of the current prompt template.</summary>
-	public APTR PromptTemplate { get; set; }
-	public uint PromptTemplateCapacity { get; set; }
+    public APTR PromptTemplate { readonly get => _promptTemplate; set => _promptTemplate = value; }
+    public uint PromptTemplateCapacity { readonly get => _promptTemplateCapacity; set => _promptTemplateCapacity = value; }
 	/// <summary>Runner-owned T: path used for one backtick output capture.</summary>
-	public APTR PromptCapturePath { get; set; }
-	public uint PromptCapturePathCapacity { get; set; }
+    public APTR PromptCapturePath { readonly get => _promptCapturePath; set => _promptCapturePath = value; }
+    public uint PromptCapturePathCapacity { readonly get => _promptCapturePathCapacity; set => _promptCapturePathCapacity = value; }
 }
 
 /// <summary>

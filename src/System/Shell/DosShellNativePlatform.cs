@@ -942,7 +942,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			ReleaseBoundRunner(runner, stored.Cli, stored.Frame);
 			return ShellScriptExecutionStatus.Failed;
 		}
-		var workspace = BuildScriptWorkspace(in stored);
+		BuildScriptWorkspace(in stored, out var workspace);
 		if (stored.ScriptSourcePathLength != 0 &&
 			stored.ScriptTemporaryPathLength == 0)
 		{
@@ -971,7 +971,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 				_ = SetShellError(DOS.Error.NoFreeStore);
 				return ShellScriptExecutionStatus.Failed;
 			}
-            if (needsKeyTemplate) workspace = BuildScriptWorkspace(in stored);
+            if (needsKeyTemplate) BuildScriptWorkspace(in stored, out workspace);
 		}
 		ShellScriptRunResult run;
         // Refresh ownership between completed engine steps. Native disk commands
@@ -1043,52 +1043,44 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			ShellScriptExecutionStatus.Failed;
 	}
 
-	private ShellScriptStepWorkspace BuildScriptWorkspace(
-		in ShellScriptRunnerRecord stored)
+	private void BuildScriptWorkspace(in ShellScriptRunnerRecord stored,
+		out ShellScriptStepWorkspace workspace)
 	{
-		var commandWorkspace = default(ShellCommandWorkspace);
-		commandWorkspace.Token = stored.Token;
-		commandWorkspace.TokenCapacity = ScriptTokenCapacity;
-		commandWorkspace.First = stored.First;
-		commandWorkspace.FirstCapacity = ScriptSmallCapacity;
-		commandWorkspace.Second = stored.Second;
-		commandWorkspace.SecondCapacity = ScriptSmallCapacity;
-		commandWorkspace.Third = stored.Third;
-		commandWorkspace.ThirdCapacity = ScriptSmallCapacity;
-		commandWorkspace.Fourth = stored.Fourth;
-		commandWorkspace.FourthCapacity = ScriptSmallCapacity;
-		commandWorkspace.ErrorCodes = stored.ErrorCodes;
-		commandWorkspace.ErrorCodeCapacity = ScriptErrorCodeCapacity;
-		var redirectionWorkspace = default(ShellRedirectionWorkspace);
-		redirectionWorkspace.Command = stored.RedirectionCommand;
-		redirectionWorkspace.CommandCapacity = ScriptLineCapacity;
-		redirectionWorkspace.InputPath = stored.RedirectionInput;
-		redirectionWorkspace.InputCapacity = ScriptSmallCapacity;
-		redirectionWorkspace.OutputPath = stored.RedirectionOutput;
-		redirectionWorkspace.OutputCapacity = ScriptSmallCapacity;
-		redirectionWorkspace.ErrorPath = stored.RedirectionError;
-		redirectionWorkspace.ErrorCapacity = ScriptSmallCapacity;
-		var aliasWorkspace = default(ShellScriptAliasWorkspace);
-		aliasWorkspace.Line = stored.AliasLine;
-		aliasWorkspace.Capacity = ScriptLineCapacity;
-		var lookupWorkspace = default(ShellScriptLookupWorkspace);
-		lookupWorkspace.Path = stored.LookupPath;
-		lookupWorkspace.Capacity = ScriptSmallCapacity;
-		var workspace = default(ShellScriptStepWorkspace);
-		workspace.Line = stored.Line;
-		workspace.LineCapacity = ScriptLineCapacity;
-		workspace.CommandName = stored.CommandName;
-		workspace.CommandNameCapacity = ScriptCommandNameCapacity;
-		workspace.CommandWorkspace = commandWorkspace;
-		workspace.Redirection = redirectionWorkspace;
-		workspace.AliasExpansion = aliasWorkspace;
-		workspace.Lookup = lookupWorkspace;
-		workspace.PromptTemplate = stored.PromptTemplate;
-		workspace.PromptTemplateCapacity = ScriptPromptCapacity;
-		workspace.PromptCapturePath = APTR.FromPointer(stored.ScriptTemporaryPath.Raw + ShellScriptRunnerCodec.PromptCapturePathOffset);
-		workspace.PromptCapturePathCapacity = ScriptSmallCapacity - ShellScriptRunnerCodec.PromptCapturePathOffset;
-		workspace.ShellNumber = CurrentShellNumber(stored.Cli);
-		return workspace;
+		// Fill the caller's workspace directly to avoid clearing and copying
+		// intermediate command and redirection records.
+		workspace._line = stored.Line;
+		workspace._lineCapacity = ScriptLineCapacity;
+		workspace._commandName = stored.CommandName;
+		workspace._commandNameCapacity = ScriptCommandNameCapacity;
+		workspace._commandWorkspace._token = stored.Token;
+		workspace._commandWorkspace._tokenCapacity = ScriptTokenCapacity;
+		workspace._commandWorkspace._first = stored.First;
+		workspace._commandWorkspace._firstCapacity = ScriptSmallCapacity;
+		workspace._commandWorkspace._second = stored.Second;
+		workspace._commandWorkspace._secondCapacity = ScriptSmallCapacity;
+		workspace._commandWorkspace._third = stored.Third;
+		workspace._commandWorkspace._thirdCapacity = ScriptSmallCapacity;
+		workspace._commandWorkspace._fourth = stored.Fourth;
+		workspace._commandWorkspace._fourthCapacity = ScriptSmallCapacity;
+		workspace._commandWorkspace._errorCodes = stored.ErrorCodes;
+		workspace._commandWorkspace._errorCodeCapacity = ScriptErrorCodeCapacity;
+		workspace._redirection._command = stored.RedirectionCommand;
+		workspace._redirection._commandCapacity = ScriptLineCapacity;
+		workspace._redirection._inputPath = stored.RedirectionInput;
+		workspace._redirection._inputCapacity = ScriptSmallCapacity;
+		workspace._redirection._outputPath = stored.RedirectionOutput;
+		workspace._redirection._outputCapacity = ScriptSmallCapacity;
+		workspace._redirection._errorPath = stored.RedirectionError;
+		workspace._redirection._errorCapacity = ScriptSmallCapacity;
+		workspace._aliasExpansion = new ShellScriptAliasWorkspace(stored.AliasLine,
+			ScriptLineCapacity);
+		workspace._lookup = new ShellScriptLookupWorkspace(stored.LookupPath, ScriptSmallCapacity);
+		workspace._promptTemplate = stored.PromptTemplate;
+		workspace._promptTemplateCapacity = ScriptPromptCapacity;
+		workspace._promptCapturePath = APTR.FromPointer(stored.ScriptTemporaryPath.Raw +
+			ShellScriptRunnerCodec.PromptCapturePathOffset);
+		workspace._promptCapturePathCapacity = ScriptSmallCapacity - ShellScriptRunnerCodec.PromptCapturePathOffset;
+		workspace._shellNumber = CurrentShellNumber(stored.Cli);
 	}
 
 	private bool ValidScriptRunnerBuffers(ref CopperSharpNativeDosPlatform dos,

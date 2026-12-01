@@ -46,6 +46,15 @@ public struct ShellRedirectionSpec
 /// <summary>Caller-owned buffers used while parsing one command line.</summary>
 public struct ShellRedirectionWorkspace
 {
+    internal APTR _command;
+    internal uint _commandCapacity;
+    internal APTR _inputPath;
+    internal uint _inputCapacity;
+    internal APTR _outputPath;
+    internal uint _outputCapacity;
+    internal APTR _errorPath;
+    internal uint _errorCapacity;
+
     public ShellRedirectionWorkspace(
         APTR command,
         uint commandCapacity,
@@ -66,14 +75,14 @@ public struct ShellRedirectionWorkspace
         ErrorCapacity = errorCapacity;
     }
 
-	public APTR Command { get; set; }
-	public uint CommandCapacity { get; set; }
-	public APTR InputPath { get; set; }
-	public uint InputCapacity { get; set; }
-	public APTR OutputPath { get; set; }
-	public uint OutputCapacity { get; set; }
-	public APTR ErrorPath { get; set; }
-	public uint ErrorCapacity { get; set; }
+    public APTR Command { readonly get => _command; set => _command = value; }
+    public uint CommandCapacity { readonly get => _commandCapacity; set => _commandCapacity = value; }
+    public APTR InputPath { readonly get => _inputPath; set => _inputPath = value; }
+    public uint InputCapacity { readonly get => _inputCapacity; set => _inputCapacity = value; }
+    public APTR OutputPath { readonly get => _outputPath; set => _outputPath = value; }
+    public uint OutputCapacity { readonly get => _outputCapacity; set => _outputCapacity = value; }
+    public APTR ErrorPath { readonly get => _errorPath; set => _errorPath = value; }
+    public uint ErrorCapacity { readonly get => _errorCapacity; set => _errorCapacity = value; }
 
     public bool IsEnabled => !Command.IsNull && CommandCapacity >= 2;
 }
