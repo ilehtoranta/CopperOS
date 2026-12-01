@@ -70,13 +70,22 @@ public static class ShellProcessState
                 failure = ShellProcessStateFailure.AlreadyInstalled;
             return false;
         }
+#if COPPEROS_NATIVE_SHELL
+        var commandLine = (CommandLineInterface*)cli.Raw;
+        var commandFile = commandLine->CommandFile;
+#else
         var commandFile = ShellCliFieldCodec.ReadCommandFile(ref platform, cli);
+#endif
         var oldName = commandFile.Address;
         var oldLength = 0u;
         if (oldName.IsNotNull)
         {
             if (!platform.IsMapped(oldName, 1)) return false;
+#if COPPEROS_NATIVE_SHELL
+            oldLength = *(byte*)oldName.Raw;
+#else
             oldLength = platform.ReadUInt8(oldName);
+#endif
             if (oldName.Raw > uint.MaxValue - oldLength - 1 ||
                 !platform.IsMapped(oldName, oldLength + 1)) return false;
         }
@@ -107,8 +116,13 @@ public static class ShellProcessState
             platform.Copy(oldName, ownedName, oldLength + 1);
 #endif
         }
+#if COPPEROS_NATIVE_SHELL
+        commandLine->CommandFile = BPTR.FromAddress(ownedName);
+        ((Process*)process.Raw)->ShellPrivate = allocated.Raw;
+#else
         DosCommandLineInterfaceCodec.WriteCommandFile(ref platform, cli, BPTR.FromAddress(ownedName));
         DosProcessCodec.WriteShellPrivate(ref platform, process, allocated.Raw);
+#endif
         state = allocated;
         failure = ShellProcessStateFailure.None;
         return true;
@@ -174,7 +188,12 @@ public static class ShellProcessState
         present = true;
         if (!ShellOwnerRecord.IsMapped(ref platform, state, Size)) return false;
         var name = CommandFile(state);
+#if COPPEROS_NATIVE_SHELL
+        var commandLine = (CommandLineInterface*)cli.Raw;
+        if (commandLine->CommandFile != BPTR.FromAddress(name)) return false;
+#else
         if (ShellCliFieldCodec.ReadCommandFile(ref platform, cli) != BPTR.FromAddress(name)) return false;
+#endif
         CopyCommandFile(ref platform, text, APTR.FromPointer(name.Raw + 1), length);
 #if COPPEROS_NATIVE_SHELL
         GetRecord(state)->CommandFileLength = (byte)length;
@@ -184,7 +203,7 @@ public static class ShellProcessState
         return true;
     }
 
-    private static void CopyCommandFile<TPlatform>(ref TPlatform platform, APTR text, APTR target, uint length)
+    private static unsafe void CopyCommandFile<TPlatform>(ref TPlatform platform, APTR text, APTR target, uint length)
         where TPlatform : struct, IShellRunnerBindingPlatform
     {
         if (length == 0 || text == target) return;
@@ -200,7 +219,11 @@ public static class ShellProcessState
         var step = backward ? -1 : 1;
         do
         {
+#if COPPEROS_NATIVE_SHELL
+            ((byte*)target.Raw)[offset] = ((byte*)text.Raw)[offset];
+#else
             platform.WriteUInt8(target, offset, platform.ReadUInt8(text, offset));
+#endif
             offset += step;
         } while (--length != 0);
     }
@@ -354,17 +377,22 @@ public static class ShellProcessState
             !ShellOwnerRecord.Matches(ref platform, state, Version, process, cli) ||
             ReadContinuationHead(ref platform, state).IsNotNull) return false;
         var name = CommandFile(state);
+#if COPPEROS_NATIVE_SHELL
+        var commandLine = (CommandLineInterface*)cli.Raw;
+        if (commandLine->CommandFile != BPTR.FromAddress(name)) return false;
+#else
         if (ShellCliFieldCodec.ReadCommandFile(ref platform, cli) != BPTR.FromAddress(name)) return false;
+#endif
 #if COPPEROS_NATIVE_SHELL
         var record = GetRecord(state);
-        var previous = record->Previous.Raw;
-        var commandFile = record->OriginalCommandFile;
+        commandLine->CommandFile = record->OriginalCommandFile;
+        ((Process*)process.Raw)->ShellPrivate = record->Previous.Raw;
 #else
         var previous = platform.ReadUInt32(state, 16);
         var commandFile = BPTR.FromRaw(platform.ReadUInt32(state, 24));
-#endif
         DosCommandLineInterfaceCodec.WriteCommandFile(ref platform, cli, commandFile);
         DosProcessCodec.WriteShellPrivate(ref platform, process, previous);
+#endif
         ShellOwnerRecord.Invalidate(ref platform, state);
         platform.FreeRunnerMemory(state, Size);
         return true;
