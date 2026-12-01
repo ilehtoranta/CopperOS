@@ -231,18 +231,19 @@ public readonly struct ShellScriptStartRequest
 /// </summary>
 public static partial class ShellScriptEngine
 {
-	private static ShellScriptStepResult MakeStep(ShellScriptStepStatus status,
+	private static ShellScriptStepStatus WriteStep(out ShellScriptStepResult step,
+		ShellScriptStepStatus status,
 		ShellInternalCommand command, int commandResult, uint line,
 		uint offset, uint lineLength)
 	{
-		var value = default(ShellScriptStepResult);
-		value.Status = status;
-		value.Command = command;
-		value.CommandResult = commandResult;
-		value.Line = line;
-		value.Offset = offset;
-		value.LineLength = lineLength;
-		return value;
+		step = default;
+		step.Status = status;
+		step.Command = command;
+		step.CommandResult = commandResult;
+		step.Line = line;
+		step.Offset = offset;
+		step.LineLength = lineLength;
+		return status;
 	}
 
     private static ShellScriptRunResult MakeRun(ShellScriptStepStatus status,
@@ -340,19 +341,12 @@ public static partial class ShellScriptEngine
         out ShellScriptStepResult step)
         where TPlatform : struct, IShellPlatform, IShellScriptPlatform
     {
-        step = MakeStep(
-            ShellScriptStepStatus.InvalidFrame,
-            ShellInternalCommand.Unknown,
-            (int)ShellCommandResult.Error,
-            0,
-            0,
-            0);
-
         if (!ValidWorkspace(ref platform, in workspace) ||
             !ShellScriptFrameCodec.TryRead(ref platform, frame,
                 out var state) || state.Cli.IsNull ||
             (state.Flags & ShellScriptFrameFlags.Active) == 0)
-            return step.Status;
+            return WriteStep(out step, ShellScriptStepStatus.InvalidFrame,
+                ShellInternalCommand.Unknown, (int)ShellCommandResult.Error, 0, 0, 0);
 
 		// Control commands finish the current script before another prompt or
 		// blocking read. Quit's explicit result is independent of LastResult.
@@ -361,10 +355,9 @@ public static partial class ShellScriptEngine
 		{
 			var result = (state.Flags & ShellScriptFrameFlags.QuitRequested) != 0
 				? state.QuitResult : state.LastResult;
-			step = MakeStep(ShellScriptStepStatus.EndOfFile,
+			return WriteStep(out step, ShellScriptStepStatus.EndOfFile,
 				ShellInternalCommand.Unknown, result, state.CurrentLine,
 				state.CurrentOffset, 0);
-			return step.Status;
 		}
 
 		if (!platform.TryReadCliFailureLimit(state.Cli,
@@ -373,26 +366,15 @@ public static partial class ShellScriptEngine
 			 !ShellScriptFrameCodec.TrySetFailureLimit(ref platform, frame,
 				 failureLimit)))
 		{
-			step = MakeStep(ShellScriptStepStatus.PlatformFailure,
-				ShellInternalCommand.Unknown,
-				(int)ShellCommandResult.Error, state.CurrentLine,
-				state.CurrentOffset, 0);
-			return step.Status;
+			return WritePlatformFailure(in state, 0, out step);
 		}
 		state.FailureLimit = failureLimit;
 
         if (!platform.TryPollScriptSignal(state.Cli, out var signal) ||
             !ValidSignal(signal.Flags))
         {
-        step = MakeStep(
-                ShellScriptStepStatus.PlatformFailure,
-                ShellInternalCommand.Unknown,
-                (int)ShellCommandResult.Error,
-                state.CurrentLine,
-                state.CurrentOffset,
-                0);
-		return step.Status;
-	}
+            return WritePlatformFailure(in state, 0, out step);
+        }
 
         if (signal.Flags != ShellScriptSignalFlags.None)
         {
@@ -409,28 +391,20 @@ public static partial class ShellScriptEngine
                 !ShellScriptFrameCodec.TryApplySignal(
                     ref platform, frame, signal.Flags, signal.Result))
             {
-        step = MakeStep(
-                    ShellScriptStepStatus.PlatformFailure,
-                    ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error,
-                    state.CurrentLine,
-                    state.CurrentOffset,
-                    0);
-                return step.Status;
+                return WritePlatformFailure(in state, 0, out step);
             }
 
             var signalStatus = (signal.Flags &
                 ShellScriptSignalFlags.Terminated) != 0
                 ? ShellScriptStepStatus.Terminated
                 : ShellScriptStepStatus.Interrupted;
-        step = MakeStep(
+        return WriteStep(out step,
                 signalStatus,
                 ShellInternalCommand.Unknown,
                 signal.Result,
                 state.CurrentLine,
                 state.CurrentOffset,
                 0);
-            return step.Status;
         }
 
         // A foreground external command keeps the current line and its
@@ -444,26 +418,18 @@ public static partial class ShellScriptEngine
                     state.Cli, state.PendingCommand, out var childState,
                     out var childResult))
             {
-        step = MakeStep(
-                    ShellScriptStepStatus.PlatformFailure,
-                    ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error,
-                    state.CurrentLine,
-                    state.CurrentOffset,
-                    0);
-                return step.Status;
+                return WritePlatformFailure(in state, 0, out step);
             }
             if (childState is ShellProcessContinuationState.Pending or
                 ShellProcessContinuationState.Running)
             {
-        step = MakeStep(
+        return WriteStep(out step,
                     ShellScriptStepStatus.Waiting,
                     ShellInternalCommand.Unknown,
                     state.LastResult,
                     state.CurrentLine,
                     state.CurrentOffset,
                     0);
-                return step.Status;
             }
 			var continuation = state.PendingCommand;
 			if (!platform.TryReadContinuationDiagnostics(state.Cli,
@@ -478,14 +444,7 @@ public static partial class ShellScriptEngine
 				!ShellScriptFrameCodec.TryRecordResult(ref platform, frame,
 					childResult))
 			{
-        step = MakeStep(
-                    ShellScriptStepStatus.PlatformFailure,
-                    ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error,
-                    state.CurrentLine,
-                    state.CurrentOffset,
-                    0);
-                return step.Status;
+				return WritePlatformFailure(in state, 0, out step);
             }
 			var continueDeferredCommand =
 				state.DeferredCommand.Kind ==
@@ -501,22 +460,14 @@ public static partial class ShellScriptEngine
 				 !Advance(ref platform, frame, state.PendingNextLine,
 					state.PendingNextOffset)))
 			{
-				step = MakeStep(ShellScriptStepStatus.PlatformFailure,
-					ShellInternalCommand.Unknown,
-					(int)ShellCommandResult.Error, state.CurrentLine,
-					state.CurrentOffset, 0);
-				return step.Status;
+				return WritePlatformFailure(in state, 0, out step);
 			}
 			if (promptCommandPending)
 			{
 				if (!ShellScriptFrameCodec.TryRead(ref platform, frame,
 					out var completedPromptFrame))
 				{
-					step = MakeStep(ShellScriptStepStatus.PlatformFailure,
-						ShellInternalCommand.Unknown,
-						(int)ShellCommandResult.Error, state.CurrentLine,
-						state.CurrentOffset, 0);
-					return step.Status;
+					return WritePlatformFailure(in state, 0, out step);
 				}
 				var promptExpansion = completedPromptFrame.PromptExpansion;
 				promptExpansion.Phase =
@@ -524,11 +475,7 @@ public static partial class ShellScriptEngine
 				if (!ShellScriptFrameCodec.TrySetPromptExpansion(ref platform,
 					frame, in promptExpansion))
 				{
-					step = MakeStep(ShellScriptStepStatus.PlatformFailure,
-						ShellInternalCommand.Unknown,
-						(int)ShellCommandResult.Error, state.CurrentLine,
-						state.CurrentOffset, 0);
-					return step.Status;
+					return WritePlatformFailure(in state, 0, out step);
 				}
 			}
 			var concatenationPending = state.DeferredCommand.Kind ==
@@ -538,21 +485,20 @@ public static partial class ShellScriptEngine
 				!concatenationPending && (state.Flags & ShellScriptFrameFlags.Interactive) == 0
 				? ShellScriptStepStatus.FailureLimitExceeded
 				: ShellScriptStepStatus.Executed;
-		step = MakeStep(
+		return WriteStep(out step,
 				childStatus,
 				ShellInternalCommand.Unknown,
                 childResult,
                 state.PendingNextLine,
                 state.PendingNextOffset,
                 0);
-            return step.Status;
         }
 
         // A pending child's completion belongs to DOS and returned above.
         // Start the next command with fresh process error state while the
         // public CLI retains the previous result for commands such as Why.
         if (!platform.TryBeginCommandDiagnostics(state.Cli))
-            return FailAfterRead(ref platform, frame, state, 0, out step);
+            return WritePlatformFailure(in state, 0, out step);
 
         if (state.DeferredCommand.Kind == ShellScriptDeferredCommandKind.CommandExpansion)
             return StepCommandExpansion(ref platform, frame, in state, in workspace, out step);
@@ -565,23 +511,20 @@ public static partial class ShellScriptEngine
 				out var promptCommandResult);
 			if (promptProgress == ShellScriptPromptProgress.Failed)
 			{
-				step = MakeStep(ShellScriptStepStatus.PlatformFailure,
+				return WriteStep(out step, ShellScriptStepStatus.PlatformFailure,
 					promptCommand, (int)ShellCommandResult.Error,
 					state.CurrentLine, state.CurrentOffset, 0);
-				return step.Status;
 			}
 			if (promptProgress == ShellScriptPromptProgress.Waiting)
 			{
-				step = MakeStep(ShellScriptStepStatus.Waiting, promptCommand,
+				return WriteStep(out step, ShellScriptStepStatus.Waiting, promptCommand,
 					state.LastResult, state.CurrentLine, state.CurrentOffset, 0);
-				return step.Status;
 			}
 			if (promptProgress == ShellScriptPromptProgress.Continue)
 			{
-				step = MakeStep(ShellScriptStepStatus.Empty, promptCommand,
+				return WriteStep(out step, ShellScriptStepStatus.Empty, promptCommand,
 					promptCommandResult, state.CurrentLine,
 					state.CurrentOffset, 0);
-				return step.Status;
 			}
         }
 
@@ -602,11 +545,7 @@ public static partial class ShellScriptEngine
 				!ShellScriptFrameCodec.TrySetDeferredCommand(ref platform,
 					frame, default))
 			{
-				step = MakeStep(ShellScriptStepStatus.PlatformFailure,
-					ShellInternalCommand.Unknown,
-					(int)ShellCommandResult.Error, state.CurrentLine,
-					state.CurrentOffset, 0);
-				return step.Status;
+				return WritePlatformFailure(in state, 0, out step);
 			}
 			lineLength = deferred.Text.Length;
 			nextLine = deferred.NextLine;
@@ -629,34 +568,24 @@ public static partial class ShellScriptEngine
 			nextLine < state.CurrentLine ||
 			nextOffset < state.CurrentOffset)
 		{
-			step = MakeStep(
-				ShellScriptStepStatus.PlatformFailure,
-				ShellInternalCommand.Unknown,
-                (int)ShellCommandResult.Error,
-                state.CurrentLine,
-                state.CurrentOffset,
-                0);
-            return step.Status;
+			return WritePlatformFailure(in state, 0, out step);
         }
 
 		if (!fromDeferredCommand && state.InputState.IsNotNull &&
 			!ShellScriptInputCodec.TryRecordSourceLine(ref platform, in state, in workspace, lineLength, endOfFile))
 		{
-			step = MakeStep(ShellScriptStepStatus.PlatformFailure, ShellInternalCommand.Unknown,
-				(int)ShellCommandResult.Error, state.CurrentLine, state.CurrentOffset, 0);
-			return step.Status;
+			return WritePlatformFailure(in state, 0, out step);
 		}
 
         if (endOfFile != 0 && lineLength == 0)
         {
-        step = MakeStep(
+        return WriteStep(out step,
                 ShellScriptStepStatus.EndOfFile,
                 ShellInternalCommand.Unknown,
                 state.LastResult,
                 state.CurrentLine,
                 state.CurrentOffset,
                 0);
-            return step.Status;
         }
 
         var directiveDot = (byte)'.';
@@ -664,33 +593,31 @@ public static partial class ShellScriptEngine
             !ShellScriptKeyExpansion.TryGetDot(ref platform,
                 state.ScriptKeyTemplate, state.ScriptKeyTemplateLength,
                 out directiveDot))
-            return FailAfterRead(ref platform, frame, state, lineLength,
+            return WritePlatformFailure(in state, lineLength,
                 out step);
         if (!ShellScriptDirective.TryParse(ref platform, workspace.Line,
                 lineLength, directiveDot, out var directive,
                 out var directiveArgument))
-            return FailAfterRead(ref platform, frame, state, lineLength,
+            return WritePlatformFailure(in state, lineLength,
                 out step);
         if (directive == ShellScriptDirectiveKind.Comment ||
             (lineLength != 0 && platform.ReadUInt8(workspace.Line, 0) ==
                 (byte)';'))
         {
             if (!Advance(ref platform, frame, nextLine, nextOffset))
-                return FailAfterRead(ref platform, frame, state, lineLength,
+                return WritePlatformFailure(in state, lineLength,
                     out step);
-            step = MakeStep(ShellScriptStepStatus.Empty,
+            return WriteStep(out step, ShellScriptStepStatus.Empty,
                 ShellInternalCommand.Unknown, state.LastResult, nextLine,
                 nextOffset, lineLength);
-            return step.Status;
         }
         if (directive == ShellScriptDirectiveKind.Invalid)
         {
             RecordFailureAndAdvance(ref platform, frame, nextLine,
                 nextOffset, (int)ShellCommandResult.Error);
-            step = MakeStep(ShellScriptStepStatus.Malformed,
+            return WriteStep(out step, ShellScriptStepStatus.Malformed,
                 ShellInternalCommand.Unknown, (int)ShellCommandResult.Error,
                 nextLine, nextOffset, lineLength);
-            return step.Status;
         }
         if (directive == ShellScriptDirectiveKind.Key)
         {
@@ -704,11 +631,10 @@ public static partial class ShellScriptEngine
             {
                 RecordFailureAndAdvance(ref platform, frame, nextLine,
                     nextOffset, (int)ShellCommandResult.Error);
-                step = MakeStep(ShellScriptStepStatus.Malformed,
+                return WriteStep(out step, ShellScriptStepStatus.Malformed,
                     ShellInternalCommand.Unknown,
                     (int)ShellCommandResult.Error, nextLine, nextOffset,
                     lineLength);
-                return step.Status;
             }
             platform.Copy(APTR.FromPointer(workspace.Line.Raw +
                 directiveArgument), state.ScriptKeyTemplate, templateLength);
@@ -719,7 +645,7 @@ public static partial class ShellScriptEngine
                 templateLength - 1);
             if (!ShellScriptKeyExpansion.TryInitializeDirectiveState(ref platform,
                     state.ScriptKeyTemplate, templateLength))
-                return FailAfterRead(ref platform, frame, state, lineLength,
+                return WritePlatformFailure(in state, lineLength,
                     out step);
             if (!platform.TryReadArgs(state.ScriptArguments,
                     state.ScriptArgumentLength, state.ScriptKeyTemplate,
@@ -729,22 +655,20 @@ public static partial class ShellScriptEngine
             {
                 RecordFailureAndAdvance(ref platform, frame, nextLine,
                     nextOffset, (int)ShellCommandResult.Error);
-                step = MakeStep(ShellScriptStepStatus.Malformed,
+                return WriteStep(out step, ShellScriptStepStatus.Malformed,
                     ShellInternalCommand.Unknown,
                     (int)ShellCommandResult.Error, nextLine, nextOffset,
                     lineLength);
-                return step.Status;
             }
             platform.FreeArgs(rdArgs);
             if (!ShellScriptFrameCodec.TrySetScriptKeyTemplate(ref platform,
                     frame, state.ScriptKeyTemplate, templateLength) ||
                 !Advance(ref platform, frame, nextLine, nextOffset))
-                return FailAfterRead(ref platform, frame, state, lineLength,
+                return WritePlatformFailure(in state, lineLength,
                     out step);
-            step = MakeStep(ShellScriptStepStatus.Empty,
+            return WriteStep(out step, ShellScriptStepStatus.Empty,
                 ShellInternalCommand.Unknown, state.LastResult, nextLine,
                 nextOffset, lineLength);
-            return step.Status;
         }
         if (directive is ShellScriptDirectiveKind.Bra or
             ShellScriptDirectiveKind.Ket or ShellScriptDirectiveKind.Dollar or
@@ -777,18 +701,16 @@ public static partial class ShellScriptEngine
             {
                 RecordFailureAndAdvance(ref platform, frame, nextLine,
                     nextOffset, (int)ShellCommandResult.Error);
-                step = MakeStep(ShellScriptStepStatus.Malformed,
+                return WriteStep(out step, ShellScriptStepStatus.Malformed,
                     ShellInternalCommand.Unknown, (int)ShellCommandResult.Error,
                     nextLine, nextOffset, lineLength);
-                return step.Status;
             }
             if (!Advance(ref platform, frame, nextLine, nextOffset))
-                return FailAfterRead(ref platform, frame, state, lineLength,
+                return WritePlatformFailure(in state, lineLength,
                     out step);
-            step = MakeStep(ShellScriptStepStatus.Empty,
+            return WriteStep(out step, ShellScriptStepStatus.Empty,
                 ShellInternalCommand.Unknown, state.LastResult, nextLine,
                 nextOffset, lineLength);
-            return step.Status;
         }
         if (directive == ShellScriptDirectiveKind.Default)
         {
@@ -807,12 +729,11 @@ public static partial class ShellScriptEngine
             {
                 // Workbench 3.1 accepts a bare .DEF as a no-op.
                 if (!Advance(ref platform, frame, nextLine, nextOffset))
-                    return FailAfterRead(ref platform, frame, state, lineLength,
+                    return WritePlatformFailure(in state, lineLength,
                         out step);
-                step = MakeStep(ShellScriptStepStatus.Empty,
+                return WriteStep(out step, ShellScriptStepStatus.Empty,
                     ShellInternalCommand.Unknown, state.LastResult, nextLine,
                     nextOffset, lineLength);
-                return step.Status;
             }
             var embeddedSeparator = FindByte(ref platform, workspace.CommandName,
                 nameLength, (byte)'=');
@@ -824,10 +745,9 @@ public static partial class ShellScriptEngine
                 {
                     RecordFailureAndAdvance(ref platform, frame, nextLine,
                         nextOffset, (int)ShellCommandResult.Error);
-                    step = MakeStep(ShellScriptStepStatus.Malformed,
+                    return WriteStep(out step, ShellScriptStepStatus.Malformed,
                         ShellInternalCommand.Unknown, (int)ShellCommandResult.Error,
                         nextLine, nextOffset, lineLength);
-                    return step.Status;
                 }
                 if (embeddedValueLength != 0)
                     platform.Copy(APTR.FromPointer(workspace.CommandName.Raw +
@@ -855,19 +775,17 @@ public static partial class ShellScriptEngine
             {
                 RecordFailureAndAdvance(ref platform, frame, nextLine,
                     nextOffset, (int)ShellCommandResult.Error);
-                step = MakeStep(ShellScriptStepStatus.Malformed,
+                return WriteStep(out step, ShellScriptStepStatus.Malformed,
                     ShellInternalCommand.Unknown,
                     (int)ShellCommandResult.Error, nextLine, nextOffset,
                     lineLength);
-                return step.Status;
             }
             if (!Advance(ref platform, frame, nextLine, nextOffset))
-                return FailAfterRead(ref platform, frame, state, lineLength,
+                return WritePlatformFailure(in state, lineLength,
                     out step);
-            step = MakeStep(ShellScriptStepStatus.Empty,
+            return WriteStep(out step, ShellScriptStepStatus.Empty,
                 ShellInternalCommand.Unknown, state.LastResult, nextLine,
                 nextOffset, lineLength);
-            return step.Status;
         }
 
         if ((state.Flags & ShellScriptFrameFlags.Skipping) != 0)
@@ -885,18 +803,16 @@ public static partial class ShellScriptEngine
                 if (!platform.TryEvaluateIf(state.Cli, (uint)ShellIfCondition.PreviousResult,
                         0, 0, 0, 0, APTR.Null, 0, APTR.Null, 0) ||
                     !Advance(ref platform, frame, nextLine, nextOffset))
-                    return FailAfterRead(ref platform, frame, state, lineLength, out step);
-                step = MakeStep(ShellScriptStepStatus.Skipped, skipCommand,
+                    return WritePlatformFailure(in state, lineLength, out step);
+                return WriteStep(out step, ShellScriptStepStatus.Skipped, skipCommand,
                     state.LastResult, nextLine, nextOffset, lineLength);
-                return step.Status;
             }
             if (!AllowedWhileSkipping(skipCommand))
             {
                 if (!Advance(ref platform, frame, nextLine, nextOffset))
-                    return FailAfterRead(ref platform, frame, state, lineLength, out step);
-                step = MakeStep(ShellScriptStepStatus.Skipped, skipCommand,
+                    return WritePlatformFailure(in state, lineLength, out step);
+                return WriteStep(out step, ShellScriptStepStatus.Skipped, skipCommand,
                     state.LastResult, nextLine, nextOffset, lineLength);
-                return step.Status;
             }
         }
 
@@ -906,10 +822,9 @@ public static partial class ShellScriptEngine
 		{
 			if (!StartCommandExpansion(ref platform, frame, state.Cli, in workspace,
 					lineLength, nextLine, nextOffset))
-				return FailAfterRead(ref platform, frame, state, lineLength, out step);
-			step = MakeStep(ShellScriptStepStatus.Empty, ShellInternalCommand.Unknown,
+				return WritePlatformFailure(in state, lineLength, out step);
+			return WriteStep(out step, ShellScriptStepStatus.Empty, ShellInternalCommand.Unknown,
 				state.LastResult, state.CurrentLine, state.CurrentOffset, lineLength);
-			return step.Status;
 		}
 
 		var compoundSource = new ShellScriptTextSlice(workspace.Line,
@@ -923,14 +838,13 @@ public static partial class ShellScriptEngine
 		{
 			RecordFailureAndAdvance(ref platform, frame, nextLine,
 				nextOffset, (int)ShellCommandResult.Error);
-			step = MakeStep(compoundStatus ==
+			return WriteStep(out step, compoundStatus ==
 					(int)ShellScriptCompoundParseStatus.Malformed
 					? ShellScriptStepStatus.CommandSyntaxError
 					: ShellScriptStepStatus.PlatformFailure,
 				ShellInternalCommand.Unknown,
 				(int)ShellCommandResult.Error, nextLine, nextOffset,
 				lineLength);
-			return step.Status;
 		}
 		if (compoundStatus ==
 				(int)ShellScriptCompoundParseStatus.Operator &&
@@ -941,11 +855,10 @@ public static partial class ShellScriptEngine
 		{
 			RecordFailureAndAdvance(ref platform, frame, nextLine,
 				nextOffset, (int)ShellCommandResult.Error);
-			step = MakeStep(ShellScriptStepStatus.UnsupportedOperator,
+			return WriteStep(out step, ShellScriptStepStatus.UnsupportedOperator,
 				ShellInternalCommand.Unknown,
 				(int)ShellCommandResult.Error, nextLine, nextOffset,
 				lineLength);
-			return step.Status;
 		}
 		var hasDeferredCommand = compoundStatus ==
 			(int)ShellScriptCompoundParseStatus.Operator;
@@ -969,22 +882,20 @@ public static partial class ShellScriptEngine
             {
                 RecordFailureAndAdvance(ref platform, frame, nextLine,
                     nextOffset, (int)ShellCommandResult.Error);
-                step = MakeStep(ShellScriptStepStatus.Malformed,
+                return WriteStep(out step, ShellScriptStepStatus.Malformed,
                     ShellInternalCommand.Unknown,
                     (int)ShellCommandResult.Error, nextLine, nextOffset,
                     lineLength);
-                return step.Status;
             }
             commandSource = substitution.Command;
             if (commandLength == 0)
             {
                 if (!Advance(ref platform, frame, nextLine, nextOffset))
-                    return FailAfterRead(ref platform, frame, state,
+                    return WritePlatformFailure(in state,
                         lineLength, out step);
-                step = MakeStep(ShellScriptStepStatus.Empty,
+                return WriteStep(out step, ShellScriptStepStatus.Empty,
                     ShellInternalCommand.Unknown, state.LastResult, nextLine,
                     nextOffset, lineLength);
-                return step.Status;
             }
         }
         TrimCommandStart(ref platform, ref commandSource, ref commandLength);
@@ -1007,14 +918,13 @@ public static partial class ShellScriptEngine
             {
                 RecordFailureAndAdvance(ref platform, frame, nextLine,
                     nextOffset, (int)ShellCommandResult.Error);
-        step = MakeStep(
+        return WriteStep(out step,
                     ShellScriptStepStatus.PlatformFailure,
                     ShellInternalCommand.Unknown,
                     (int)ShellCommandResult.Error,
                     nextLine,
                     nextOffset,
                     lineLength);
-                return step.Status;
             }
             if (expanded != 0)
             {
@@ -1027,11 +937,10 @@ public static partial class ShellScriptEngine
                 {
                     RecordFailureAndAdvance(ref platform, frame, nextLine,
                         nextOffset, (int)ShellCommandResult.Error);
-                    step = MakeStep(ShellScriptStepStatus.Malformed,
+                    return WriteStep(out step, ShellScriptStepStatus.Malformed,
                         ShellInternalCommand.Unknown,
                         (int)ShellCommandResult.Error, nextLine, nextOffset,
                         lineLength);
-                    return step.Status;
                 }
                 platform.Copy(commandSource, aliasWorkspace.Line,
                     commandLength);
@@ -1044,7 +953,7 @@ public static partial class ShellScriptEngine
         if (!ExpandVariables(ref platform, state.Cli, in workspace, ref commandSource, ref commandLength))
         {
             RecordFailureAndAdvance(ref platform, frame, nextLine, nextOffset, (int)ShellCommandResult.Error);
-            return FailAfterRead(ref platform, frame, state, lineLength, out step);
+            return WritePlatformFailure(in state, lineLength, out step);
         }
         // Redirections immediately after RUN apply to the launcher; later
         // redirections remain part of the background command text.
@@ -1069,14 +978,13 @@ public static partial class ShellScriptEngine
             {
                 RecordFailureAndAdvance(ref platform, frame, nextLine,
                     nextOffset, (int)ShellCommandResult.Error);
-        step = MakeStep(
+        return WriteStep(out step,
                     ShellScriptStepStatus.CommandSyntaxError,
                     ShellInternalCommand.Unknown,
                     (int)ShellCommandResult.Error,
                     nextLine,
                     nextOffset,
                     lineLength);
-                return step.Status;
             }
             commandSource = redirectionWorkspace.Command;
         }
@@ -1092,16 +1000,15 @@ public static partial class ShellScriptEngine
         if (tokenResult == (int)ShellTextTokenResult.End)
         {
             if (!Advance(ref platform, frame, nextLine, nextOffset))
-                return FailAfterRead(ref platform, frame, state,
+                return WritePlatformFailure(in state,
                     lineLength, out step);
-        step = MakeStep(
+        return WriteStep(out step,
                 ShellScriptStepStatus.Empty,
                 ShellInternalCommand.Unknown,
                 state.LastResult,
                 nextLine,
                 nextOffset,
                 lineLength);
-            return step.Status;
         }
 
         if (tokenResult != (int)ShellTextTokenResult.Token ||
@@ -1109,14 +1016,13 @@ public static partial class ShellScriptEngine
         {
             RecordFailureAndAdvance(ref platform, frame, nextLine,
                 nextOffset, (int)ShellCommandResult.Error);
-        step = MakeStep(
+        return WriteStep(out step,
                 ShellScriptStepStatus.CommandSyntaxError,
                 ShellInternalCommand.Unknown,
                 (int)ShellCommandResult.Error,
                 nextLine,
                 nextOffset,
                 lineLength);
-            return step.Status;
         }
 
         var command = ShellInternalCommandResolver.ResolveAvailable(
@@ -1149,30 +1055,28 @@ public static partial class ShellScriptEngine
             {
                 RecordFailureAndAdvance(ref platform, frame, nextLine,
                     nextOffset, (int)ShellCommandResult.Error);
-        step = MakeStep(
+        return WriteStep(out step,
                     ShellScriptStepStatus.PlatformFailure,
                     command,
                     (int)ShellCommandResult.Error,
                     nextLine,
                     nextOffset,
                     lineLength);
-                return step.Status;
             }
         }
         var skipping = (state.Flags & ShellScriptFrameFlags.Skipping) != 0;
         if (skipping && !AllowedWhileSkipping(command))
         {
             if (!Advance(ref platform, frame, nextLine, nextOffset))
-                return FailAfterRead(ref platform, frame, state,
+                return WritePlatformFailure(in state,
                     lineLength, out step);
-        step = MakeStep(
+        return WriteStep(out step,
                 ShellScriptStepStatus.Skipped,
                 command,
                 state.LastResult,
                 nextLine,
                 nextOffset,
                 lineLength);
-            return step.Status;
         }
 
         var missingCommand = command == ShellInternalCommand.Unknown &&
@@ -1201,14 +1105,13 @@ public static partial class ShellScriptEngine
         {
             RecordFailureAndAdvance(ref platform, frame, nextLine,
                 nextOffset, (int)ShellCommandResult.Error);
-        step = MakeStep(
+        return WriteStep(out step,
                 ShellScriptStepStatus.PlatformFailure,
                 command,
                 (int)ShellCommandResult.Error,
                 nextLine,
                 nextOffset,
                 lineLength);
-            return step.Status;
         }
 
         var builtinErrorOutput = redirectionHandles.Output;
@@ -1346,14 +1249,13 @@ public static partial class ShellScriptEngine
                 (int)ShellCommandResult.Error);
             ShellScriptFrameCodec.TryAdvance(ref platform, frame, nextLine,
                 nextOffset);
-        step = MakeStep(
+        return WriteStep(out step,
                 ShellScriptStepStatus.PlatformFailure,
                 command,
                 (int)ShellCommandResult.Error,
                 nextLine,
                 nextOffset,
                 lineLength);
-            return step.Status;
         }
 
 		if (pendingContinuation.IsNotNull)
@@ -1381,23 +1283,21 @@ public static partial class ShellScriptEngine
                 // Publication succeeded: a frame failure is not a child
                 // failure. The owning runner detaches all of its DOS-owned
                 // continuations before reclaiming its records and frame.
-        step = MakeStep(
+        return WriteStep(out step,
                     ShellScriptStepStatus.PlatformFailure,
                     command,
                     (int)ShellCommandResult.Error,
                     nextLine,
                     nextOffset,
                     lineLength);
-                return step.Status;
             }
-        step = MakeStep(
+        return WriteStep(out step,
                 ShellScriptStepStatus.Waiting,
                 command,
                 state.LastResult,
                 state.CurrentLine,
                 state.CurrentOffset,
                 lineLength);
-            return step.Status;
         }
 
         if (!diagnosticsCaptured ||
@@ -1405,14 +1305,13 @@ public static partial class ShellScriptEngine
              !ShellScriptFrameCodec.TryRecordResult(
                 ref platform, frame, commandResult))
         {
-        step = MakeStep(
+        return WriteStep(out step,
                 ShellScriptStepStatus.PlatformFailure,
                 command,
                 (int)ShellCommandResult.Error,
                 nextLine,
                 nextOffset,
                 lineLength);
-            return step.Status;
         }
 
         // A Skip/label owner may have moved the frame to a target.  Preserve
@@ -1420,10 +1319,9 @@ public static partial class ShellScriptEngine
 		if (!ShellScriptFrameCodec.TryRead(ref platform, frame,
 				out var afterCommand))
 		{
-			step = MakeStep(ShellScriptStepStatus.PlatformFailure, command,
+			return WriteStep(out step, ShellScriptStepStatus.PlatformFailure, command,
 				(int)ShellCommandResult.Error, nextLine, nextOffset,
 				lineLength);
-			return step.Status;
 		}
 		var cursorUnchanged = afterCommand.CurrentLine == state.CurrentLine &&
 			afterCommand.CurrentOffset == state.CurrentOffset;
@@ -1454,28 +1352,26 @@ public static partial class ShellScriptEngine
 			(cursorUnchanged && !continueCompound &&
 			 !Advance(ref platform, frame, nextLine, nextOffset)))
 		{
-        step = MakeStep(
+        return WriteStep(out step,
                 ShellScriptStepStatus.PlatformFailure,
                 command,
                 (int)ShellCommandResult.Error,
                 nextLine,
                 nextOffset,
                 lineLength);
-			return step.Status;
 		}
 
 		var commandStatus = !continueCompound && MeetsFailureLimit(commandResult,
 			afterCommand.FailureLimit) && (afterCommand.Flags & ShellScriptFrameFlags.Interactive) == 0
 			? ShellScriptStepStatus.FailureLimitExceeded
 			: ShellScriptStepStatus.Executed;
-		step = MakeStep(
+		return WriteStep(out step,
 			commandStatus,
             command,
             commandResult,
             nextLine,
             nextOffset,
             lineLength);
-        return step.Status;
     }
 
     private static ShellScriptPromptProgress AdvanceInteractivePrompt<TPlatform>(
@@ -2025,22 +1921,18 @@ public static partial class ShellScriptEngine
         ShellScriptFrameCodec.TryAdvance(ref platform, frame, line, offset);
     }
 
-    private static ShellScriptStepStatus FailAfterRead<TPlatform>(
-        ref TPlatform platform,
-        APTR frame,
+    private static ShellScriptStepStatus WritePlatformFailure(
         in ShellScriptFrameState state,
         uint lineLength,
         out ShellScriptStepResult step)
-        where TPlatform : struct, IShellPlatform, IShellScriptPlatform
     {
-        step = MakeStep(
+        return WriteStep(out step,
             ShellScriptStepStatus.PlatformFailure,
             ShellInternalCommand.Unknown,
             (int)ShellCommandResult.Error,
             state.CurrentLine,
             state.CurrentOffset,
             lineLength);
-        return step.Status;
     }
 
 	private static bool ValidSignal(ShellScriptSignalFlags signal) =>

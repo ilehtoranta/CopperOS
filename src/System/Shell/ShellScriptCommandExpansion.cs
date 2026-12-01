@@ -94,9 +94,7 @@ public static partial class ShellScriptEngine
         {
             if (!platform.TryEnsureScriptPromptTemplate(state.Cli, out var buffer, out var capacity))
             {
-                step = MakeStep(ShellScriptStepStatus.PlatformFailure, ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error, state.CurrentLine, state.CurrentOffset, 0);
-                return step.Status;
+                return WritePlatformFailure(in state, 0, out step);
             }
             workspace.PromptTemplate = buffer; workspace.PromptTemplateCapacity = capacity;
         }
@@ -145,8 +143,7 @@ public static partial class ShellScriptEngine
         var status = progress == ShellScriptPromptProgress.Failed ? ShellScriptStepStatus.PlatformFailure :
             progress == ShellScriptPromptProgress.Waiting ? ShellScriptStepStatus.Waiting : ShellScriptStepStatus.Empty;
         if (progress == ShellScriptPromptProgress.Failed) result = (int)ShellCommandResult.Error;
-        step = MakeStep(status, command, result, state.CurrentLine, state.CurrentOffset, 0);
-        return status;
+        return WriteStep(out step, status, command, result, state.CurrentLine, state.CurrentOffset, 0);
     }
 
     private static unsafe bool CommandBufferLength<TPlatform>(ref TPlatform platform,
