@@ -58,8 +58,8 @@ public unsafe struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
         SetPathError(valid ? 0 : error);
         return directory;
     }
-    public int GetPathError() => PublicShellPathVectors.IoErr(Dos);
-    public void SetPathError(int error) => _ = PublicShellPathVectors.SetIoErr(Dos, error);
+    public int GetPathError() => PublicShellFileServices.GetError(Dos);
+    public void SetPathError(int error) => PublicShellFileServices.SetError(Dos, (DOS.Error)error);
 
     /// <summary>Reads the current process's public CLI directory name.</summary>
     public bool TryGetCurrentDirectory(APTR cli, APTR buffer, uint capacity, out uint length)
@@ -204,8 +204,4 @@ internal static class PublicShellPathVectors
     internal static extern int SameLock([M68kRegister(M68kRegister.A6)] APTR dos, [M68kRegister(M68kRegister.D1)] BPTR first, [M68kRegister(M68kRegister.D2)] BPTR second);
     [AmigaLvo(DosLvo.Examine)] [return: M68kRegister(M68kRegister.D0)]
     internal static extern int Examine([M68kRegister(M68kRegister.A6)] APTR dos, [M68kRegister(M68kRegister.D1)] BPTR directory, [M68kRegister(M68kRegister.D2)] APTR info);
-    [AmigaLvo(DosLvo.IoErr)] [return: M68kRegister(M68kRegister.D0)]
-    internal static extern int IoErr([M68kRegister(M68kRegister.A6)] APTR dos);
-    [AmigaLvo(DosLvo.SetIoErr)] [return: M68kRegister(M68kRegister.D0)]
-    internal static extern int SetIoErr([M68kRegister(M68kRegister.A6)] APTR dos, [M68kRegister(M68kRegister.D1)] int error);
 }

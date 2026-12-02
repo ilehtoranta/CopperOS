@@ -53,22 +53,22 @@ public static class PublicShellArgumentServices
         if (length > int.MaxValue - 1 || (length != 0 &&
             (source.IsNull || source.Raw > uint.MaxValue - length)) || template.IsNull || results.IsNull)
         {
-            _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.ObjectWrongType);
+            PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
             return APTR.Null;
         }
-        var incomingError = PublicShellArgumentVectors.IoErr(dos);
+        var incomingError = PublicShellFileServices.GetError(dos);
         var size = (uint)sizeof(ArgumentOwner) + length + 2;
         var owner = ShellExecMemory.Allocate(size);
         if (owner.IsNull)
         {
-            _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.NoFreeStore);
+            PublicShellFileServices.SetError(dos, DOS.Error.NoFreeStore);
             return APTR.Null;
         }
         var arguments = PublicShellArgumentVectors.AllocDosObject(dos, (uint)DosObjectType.RdArgs, APTR.Null);
         if (arguments.IsNull)
         {
             ShellExecMemory.Free(owner, size);
-            _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.NoFreeStore);
+            PublicShellFileServices.SetError(dos, DOS.Error.NoFreeStore);
             return APTR.Null;
         }
         var header = (ArgumentOwner*)owner.Raw;
@@ -82,7 +82,7 @@ public static class PublicShellArgumentServices
         rdArgs->Source.Buffer = text;
         rdArgs->Source.Length = (int)((uint)end - text.Raw);
         rdArgs->Source.CurrentCharacter = 0;
-        _ = PublicShellArgumentVectors.SetIoErr(dos, incomingError);
+        PublicShellFileServices.SetError(dos, (DOS.Error)incomingError);
         var parsed = PublicShellArgumentVectors.ReadArgs(dos, template, results, arguments);
         if (parsed.IsNull)
         {
@@ -105,11 +105,11 @@ public static class PublicShellArgumentServices
 
     private static void Release(APTR dos, APTR owner, APTR arguments, uint size)
     {
-        var error = PublicShellArgumentVectors.IoErr(dos);
+        var error = PublicShellFileServices.GetError(dos);
         PublicShellArgumentVectors.FreeArgs(dos, arguments);
         PublicShellArgumentVectors.FreeDosObject(dos, (uint)DosObjectType.RdArgs, arguments);
         ShellExecMemory.Free(owner, size);
-        _ = PublicShellArgumentVectors.SetIoErr(dos, error);
+        PublicShellFileServices.SetError(dos, (DOS.Error)error);
     }
 
     /// <summary>Returns the raw cursor after the first public DOS ReadItem.</summary>
@@ -120,14 +120,14 @@ public static class PublicShellArgumentServices
         if (length > int.MaxValue || (length != 0 &&
             (source.IsNull || source.Raw > uint.MaxValue - length)))
         {
-            _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.ObjectWrongType);
+            PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
             return false;
         }
         const uint size = CSource.Size + TokenBytes + 1;
         var memory = ShellExecMemory.AllocateCleared(size);
         if (memory.IsNull)
         {
-            _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.NoFreeStore);
+            PublicShellFileServices.SetError(dos, DOS.Error.NoFreeStore);
             return false;
         }
         var buffer = APTR.FromPointer(memory.Raw + CSource.Size);
@@ -142,7 +142,7 @@ public static class PublicShellArgumentServices
         ShellExecMemory.Free(memory, size);
         if (cursor > length)
         {
-            _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.ObjectWrongType);
+            PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
             return false;
         }
         consumed = cursor;
@@ -170,9 +170,4 @@ internal static class PublicShellArgumentVectors
     internal static extern int ReadItem([M68kRegister(M68kRegister.A6)] APTR dos,
         [M68kRegister(M68kRegister.D1)] APTR buffer, [M68kRegister(M68kRegister.D2)] int size,
         [M68kRegister(M68kRegister.D3)] APTR source);
-    [AmigaLvo(DosLvo.IoErr)] [return: M68kRegister(M68kRegister.D0)]
-    internal static extern int IoErr([M68kRegister(M68kRegister.A6)] APTR dos);
-    [AmigaLvo(DosLvo.SetIoErr)] [return: M68kRegister(M68kRegister.D0)]
-    internal static extern int SetIoErr([M68kRegister(M68kRegister.A6)] APTR dos,
-        [M68kRegister(M68kRegister.D1)] int error);
 }

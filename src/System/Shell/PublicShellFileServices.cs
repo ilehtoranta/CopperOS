@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Amiga;
 using CopperSharp.Compiler;
 using CopperSharp.Sdk.Amiga;
@@ -17,7 +18,10 @@ public static class PublicShellFileServices
     public static int IsInteractive(APTR dos, BPTR file) => PublicShellFileVectors.IsInteractive(dos, file);
     public static BPTR Input(APTR dos) => PublicShellFileVectors.Input(dos);
     public static BPTR Output(APTR dos) => PublicShellFileVectors.Output(dos);
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static int GetError(APTR dos) => PublicShellFileVectors.IoErr(dos);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static void SetError(APTR dos, DOS.Error error) => _ = PublicShellFileVectors.SetIoErr(dos, (int)error);
     public static int Seek(APTR dos, BPTR file, int position, int mode) =>
         PublicShellFileVectors.Seek(dos, file, position, mode);
@@ -29,14 +33,14 @@ public static class PublicShellFileServices
         length = 0; endOfFile = 0;
         if (buffer.IsNull || capacity < 2 || capacity > 4096 || buffer.Raw > uint.MaxValue - capacity)
         {
-            _ = PublicShellFileVectors.SetIoErr(dos, (int)DOS.Error.ObjectWrongType);
+            SetError(dos, DOS.Error.ObjectWrongType);
             return false;
         }
         // An EOF indication must not be confused with an earlier DOS error.
-        _ = PublicShellFileVectors.SetIoErr(dos, 0);
+        SetError(dos, DOS.Error.None);
         if (PublicShellFileVectors.FGets(dos, file, buffer, (int)capacity).IsNull)
         {
-            if (PublicShellFileVectors.IoErr(dos) != 0) return false;
+            if (GetError(dos) != 0) return false;
             endOfFile = 1;
             return true;
         }
@@ -53,7 +57,7 @@ public static class PublicShellFileServices
     {
         if (!ValidName(name, length))
         {
-            _ = PublicShellFileVectors.SetIoErr(dos, (int)DOS.Error.BadStreamName);
+            SetError(dos, DOS.Error.BadStreamName);
             return BPTR.Null;
         }
         return PublicShellFileVectors.Open(dos, name, (int)DOS.FileMode.OldFile);
@@ -70,7 +74,7 @@ public static class PublicShellFileServices
     {
         if (append > 1 || !ValidName(name, length))
         {
-            _ = PublicShellFileVectors.SetIoErr(dos, (int)DOS.Error.BadStreamName);
+            SetError(dos, DOS.Error.BadStreamName);
             return BPTR.Null;
         }
         var output = PublicShellFileVectors.Open(dos, name,
