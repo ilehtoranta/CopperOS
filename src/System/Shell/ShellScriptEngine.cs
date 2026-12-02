@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Amiga;
 using static CopperOS.Shell.ShellScriptStepResult;
 
@@ -210,22 +211,67 @@ public struct ShellScriptStepWorkspace
 		PromptCapturePathCapacity = 0;
     }
 
-    public APTR Line { readonly get => _line; set => _line = value; }
-    public uint LineCapacity { readonly get => _lineCapacity; set => _lineCapacity = value; }
-    public APTR CommandName { readonly get => _commandName; set => _commandName = value; }
-    public uint CommandNameCapacity { readonly get => _commandNameCapacity; set => _commandNameCapacity = value; }
+    public APTR Line
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _line;
+        set => _line = value;
+    }
+    public uint LineCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _lineCapacity;
+        set => _lineCapacity = value;
+    }
+    public APTR CommandName
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _commandName;
+        set => _commandName = value;
+    }
+    public uint CommandNameCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _commandNameCapacity;
+        set => _commandNameCapacity = value;
+    }
     public ShellCommandWorkspace CommandWorkspace { readonly get => _commandWorkspace; set => _commandWorkspace = value; }
     public ShellRedirectionWorkspace Redirection { readonly get => _redirection; set => _redirection = value; }
     public ShellScriptAliasWorkspace AliasExpansion { readonly get => _aliasExpansion; set => _aliasExpansion = value; }
     public ShellScriptLookupWorkspace Lookup { readonly get => _lookup; set => _lookup = value; }
     /// <summary>Public CLI number used by Execute's &lt;$$&gt; substitution.</summary>
-    public uint ShellNumber { readonly get => _shellNumber; set => _shellNumber = value; }
+    public uint ShellNumber
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _shellNumber;
+        set => _shellNumber = value;
+    }
 	/// <summary>Runner-owned stable snapshot of the current prompt template.</summary>
-    public APTR PromptTemplate { readonly get => _promptTemplate; set => _promptTemplate = value; }
-    public uint PromptTemplateCapacity { readonly get => _promptTemplateCapacity; set => _promptTemplateCapacity = value; }
+    public APTR PromptTemplate
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _promptTemplate;
+        set => _promptTemplate = value;
+    }
+    public uint PromptTemplateCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _promptTemplateCapacity;
+        set => _promptTemplateCapacity = value;
+    }
 	/// <summary>Runner-owned T: path used for one backtick output capture.</summary>
-    public APTR PromptCapturePath { readonly get => _promptCapturePath; set => _promptCapturePath = value; }
-    public uint PromptCapturePathCapacity { readonly get => _promptCapturePathCapacity; set => _promptCapturePathCapacity = value; }
+    public APTR PromptCapturePath
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _promptCapturePath;
+        set => _promptCapturePath = value;
+    }
+    public uint PromptCapturePathCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _promptCapturePathCapacity;
+        set => _promptCapturePathCapacity = value;
+    }
 }
 
 /// <summary>

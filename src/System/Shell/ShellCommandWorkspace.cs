@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Amiga;
 
 namespace CopperOS.Shell;
@@ -52,16 +53,67 @@ public struct ShellCommandWorkspace
         ErrorCodeCapacity = errorCodeCapacity;
     }
 
-    public APTR Token { readonly get => _token; set => _token = value; }
-    public uint TokenCapacity { readonly get => _tokenCapacity; set => _tokenCapacity = value; }
-    public APTR First { readonly get => _first; set => _first = value; }
-    public uint FirstCapacity { readonly get => _firstCapacity; set => _firstCapacity = value; }
-    public APTR Second { readonly get => _second; set => _second = value; }
-    public uint SecondCapacity { readonly get => _secondCapacity; set => _secondCapacity = value; }
-    public APTR Third { readonly get => _third; set => _third = value; }
-    public uint ThirdCapacity { readonly get => _thirdCapacity; set => _thirdCapacity = value; }
+    // Native dispatch loads only the workspace fields used by its command.
+    public APTR Token
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _token;
+        set => _token = value;
+    }
+    public uint TokenCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _tokenCapacity;
+        set => _tokenCapacity = value;
+    }
+    public APTR First
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _first;
+        set => _first = value;
+    }
+    public uint FirstCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _firstCapacity;
+        set => _firstCapacity = value;
+    }
+    public APTR Second
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _second;
+        set => _second = value;
+    }
+    public uint SecondCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _secondCapacity;
+        set => _secondCapacity = value;
+    }
+    public APTR Third
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _third;
+        set => _third = value;
+    }
+    public uint ThirdCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _thirdCapacity;
+        set => _thirdCapacity = value;
+    }
     public APTR Fourth { readonly get => _fourth; set => _fourth = value; }
     public uint FourthCapacity { readonly get => _fourthCapacity; set => _fourthCapacity = value; }
-    public APTR ErrorCodes { readonly get => _errorCodes; set => _errorCodes = value; }
-    public uint ErrorCodeCapacity { readonly get => _errorCodeCapacity; set => _errorCodeCapacity = value; }
+    public APTR ErrorCodes
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _errorCodes;
+        set => _errorCodes = value;
+    }
+    public uint ErrorCodeCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _errorCodeCapacity;
+        set => _errorCodeCapacity = value;
+    }
 }

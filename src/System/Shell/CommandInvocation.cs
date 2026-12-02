@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Amiga;
 
 namespace CopperOS.Shell;
@@ -90,22 +91,63 @@ public readonly struct CommandInvocation
         DiagnosticOutput = diagnosticOutput;
     }
 
-    public APTR ArgumentText { get; }
-    public uint ArgumentLength { get; }
+    // Inline scalar fields into native command bodies to avoid accessor calls.
+    public APTR ArgumentText
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get;
+    }
+    public uint ArgumentLength
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get;
+    }
     public APTR DosBase { get; }
     public APTR ExecBase { get; }
-    public BPTR Input { get; }
-    public BPTR Output { get; }
-    public BPTR Error { get; }
+    public BPTR Input
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get;
+    }
+    public BPTR Output
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get;
+    }
+    public BPTR Error
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get;
+    }
     /// <summary>Built-in diagnostics use Output unless error redirection is explicit.</summary>
-    public BPTR DiagnosticOutput { get; }
-    public BPTR CurrentDirectory { get; }
-    public APTR Cli { get; }
+    public BPTR DiagnosticOutput
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get;
+    }
+    public BPTR CurrentDirectory
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get;
+    }
+    public APTR Cli
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get;
+    }
     public int ReturnLevel { get; }
     public int IoError { get; }
-    public APTR Continuation { get; }
+    public APTR Continuation
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get;
+    }
     /// <summary>Command-scoped streams eligible for transfer to a child.</summary>
-    public uint OwnedStreams { get; }
+    public uint OwnedStreams
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get;
+    }
 
     /// <summary>
     /// Creates the smallest useful invocation for a command semantic test.

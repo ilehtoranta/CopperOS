@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Amiga;
 
 namespace CopperOS.Shell;
@@ -75,14 +76,54 @@ public struct ShellRedirectionWorkspace
         ErrorCapacity = errorCapacity;
     }
 
-    public APTR Command { readonly get => _command; set => _command = value; }
-    public uint CommandCapacity { readonly get => _commandCapacity; set => _commandCapacity = value; }
-    public APTR InputPath { readonly get => _inputPath; set => _inputPath = value; }
-    public uint InputCapacity { readonly get => _inputCapacity; set => _inputCapacity = value; }
-    public APTR OutputPath { readonly get => _outputPath; set => _outputPath = value; }
-    public uint OutputCapacity { readonly get => _outputCapacity; set => _outputCapacity = value; }
-    public APTR ErrorPath { readonly get => _errorPath; set => _errorPath = value; }
-    public uint ErrorCapacity { readonly get => _errorCapacity; set => _errorCapacity = value; }
+    public APTR Command
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _command;
+        set => _command = value;
+    }
+    public uint CommandCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _commandCapacity;
+        set => _commandCapacity = value;
+    }
+    public APTR InputPath
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _inputPath;
+        set => _inputPath = value;
+    }
+    public uint InputCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _inputCapacity;
+        set => _inputCapacity = value;
+    }
+    public APTR OutputPath
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _outputPath;
+        set => _outputPath = value;
+    }
+    public uint OutputCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _outputCapacity;
+        set => _outputCapacity = value;
+    }
+    public APTR ErrorPath
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _errorPath;
+        set => _errorPath = value;
+    }
+    public uint ErrorCapacity
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly get => _errorCapacity;
+        set => _errorCapacity = value;
+    }
 
     public readonly bool IsEnabled => !Command.IsNull && CommandCapacity >= 2;
 }
