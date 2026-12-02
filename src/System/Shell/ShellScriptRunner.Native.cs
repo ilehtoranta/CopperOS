@@ -27,7 +27,8 @@ public static partial class ShellScriptRunnerCodec
 	{
 		if (!Valid(ref memory, record, in value)) return false;
 		var runner = (ShellScriptRunnerRecord*)record.Raw;
-		*runner = value;
+		fixed (ShellScriptRunnerRecord* source = &value)
+			global::Amiga.Exec.CopyMem(APTR.FromPointer((uint)source), record, Size);
 		runner->Version = Version;
 		runner->Magic = Magic;
 		return true;
@@ -42,7 +43,8 @@ public static partial class ShellScriptRunnerCodec
 			value = default;
 			return false;
 		}
-		value = *runner;
+		fixed (ShellScriptRunnerRecord* destination = &value)
+			global::Amiga.Exec.CopyMem(record, APTR.FromPointer((uint)destination), Size);
 		return true;
 	}
 

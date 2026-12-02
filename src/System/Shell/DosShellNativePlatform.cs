@@ -941,23 +941,25 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 				ReleaseBoundRunner(runner, stored.Cli, stored.Frame);
 				return ShellScriptExecutionStatus.Failed;
 			}
-			if (prepared == ShellScriptPreScanResult.Transformed)
-			{
-				if (!ShellScriptRunnerCodec.TryRead(ref dos, runner, out var refreshed))
-				{
-					ReleaseBoundRunner(runner, stored.Cli, stored.Frame);
-					return ShellScriptExecutionStatus.Failed;
-				}
-				stored = refreshed;
-			}
-			if (needsKeyTemplate && (!ShellRunnerBuffers.EnsureKey(ref this, runner, stored.Frame, ref stored.ScriptKeyTemplate) ||
-                !ShellRunnerBuffers.EnsureKeyResults(ref this, runner, ref stored.ErrorCodes, ref stored.ErrorCodeBytes)))
+			// The reader handoff changes only Input and ScriptTemporaryPathLength in the runner.
+			// Execution and cleanup use the live reader through the frame and runner.
+			if (prepared == ShellScriptPreScanResult.Transformed &&
+				ShellScriptRunnerCodec.GetNative(ref dos, runner) == null)
 			{
 				ReleaseBoundRunner(runner, stored.Cli, stored.Frame);
-				_ = SetShellError(DOS.Error.NoFreeStore);
 				return ShellScriptExecutionStatus.Failed;
 			}
-            if (needsKeyTemplate) BuildScriptWorkspace(in stored, out workspace);
+			if (needsKeyTemplate)
+			{
+				if (!ShellRunnerBuffers.EnsureKey(ref this, runner, stored.Frame, ref stored.ScriptKeyTemplate) ||
+					!ShellRunnerBuffers.EnsureKeyResults(ref this, runner, ref stored.ErrorCodes, ref stored.ErrorCodeBytes))
+				{
+					ReleaseBoundRunner(runner, stored.Cli, stored.Frame);
+					_ = SetShellError(DOS.Error.NoFreeStore);
+					return ShellScriptExecutionStatus.Failed;
+				}
+				workspace._commandWorkspace._errorCodes = stored.ErrorCodes;
+			}
 		}
 		ShellScriptRunResult run;
         // Refresh ownership between completed engine steps. Native disk commands
