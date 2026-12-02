@@ -605,20 +605,14 @@ public static partial class ShellScriptEngine
             var skipCommand = skipToken == (int)ShellTextTokenResult.Token
                 ? ShellInternalCommandResolver.ResolveAvailable(ref platform, state.Cli,
                     workspace.CommandName, skipNameLength) : ShellInternalCommand.Unknown;
-            if (skipCommand == ShellInternalCommand.If)
+            var nestedIf = skipCommand == ShellInternalCommand.If;
+            if (nestedIf || !AllowedWhileSkipping(skipCommand))
             {
                 // Balance a nested IF without evaluating its operands or
                 // running command substitutions inside a discarded branch.
-                if (!platform.TryEvaluateIf(state.Cli, (uint)ShellIfCondition.PreviousResult,
-                        0, 0, 0, 0, APTR.Null, 0, APTR.Null, 0) ||
+                if ((nestedIf && !platform.TryEvaluateIf(state.Cli, (uint)ShellIfCondition.PreviousResult,
+                        0, 0, 0, 0, APTR.Null, 0, APTR.Null, 0)) ||
                     !Advance(ref platform, frame, nextLine, nextOffset))
-                    return WritePlatformFailure(in state, lineLength, out step);
-                return WriteStep(out step, ShellScriptStepStatus.Skipped, skipCommand,
-                    state.LastResult, nextLine, nextOffset, lineLength);
-            }
-            if (!AllowedWhileSkipping(skipCommand))
-            {
-                if (!Advance(ref platform, frame, nextLine, nextOffset))
                     return WritePlatformFailure(in state, lineLength, out step);
                 return WriteStep(out step, ShellScriptStepStatus.Skipped, skipCommand,
                     state.LastResult, nextLine, nextOffset, lineLength);
@@ -796,12 +790,12 @@ public static partial class ShellScriptEngine
 
         var missingCommand = command == ShellInternalCommand.Unknown &&
             lookup.Kind == ShellScriptLookupKind.NotFound;
-        var lookupDiagnostics = default(ShellCommandDiagnostics);
-        var lookupDiagnosticsCaptured = missingCommand &&
-            platform.TryCaptureCommandDiagnostics(state.Cli, (int)ShellCommandResult.Error,
-                out lookupDiagnostics);
+        var diagnostics = default(ShellCommandDiagnostics);
+        var diagnosticsCaptured = false;
         if (missingCommand)
         {
+            diagnosticsCaptured = platform.TryCaptureCommandDiagnostics(state.Cli,
+                (int)ShellCommandResult.Error, out diagnostics);
             // V40 lookup failure does not create a stdout target. Our explicit
             // error stream still applies; *<> needs its selected stdout target.
             redirection.InputPath = APTR.Null;
@@ -846,8 +840,6 @@ public static partial class ShellScriptEngine
         // IoErr. Snapshot it before closing redirections can overwrite it.
         // Pending children own a separate outcome; the parent's IoErr is not
         // evidence of the child's result and is never published for them.
-        var diagnostics = lookupDiagnostics;
-        var diagnosticsCaptured = lookupDiagnosticsCaptured;
         if (!missingCommand)
             diagnosticsCaptured = pendingContinuation.IsNull && platform.TryCaptureCommandDiagnostics(state.Cli,
                 platformSuccess ? commandResult : (int)ShellCommandResult.Error,
@@ -903,13 +895,7 @@ public static partial class ShellScriptEngine
                 (int)ShellCommandResult.Error);
             ShellScriptFrameCodec.TryAdvance(ref platform, frame, nextLine,
                 nextOffset);
-        return WriteStep(out step,
-                ShellScriptStepStatus.PlatformFailure,
-                command,
-                (int)ShellCommandResult.Error,
-                nextLine,
-                nextOffset,
-                lineLength);
+            goto CommandFailure;
         }
 
 		if (pendingContinuation.IsNotNull)
@@ -926,13 +912,7 @@ public static partial class ShellScriptEngine
                 // Publication succeeded: a frame failure is not a child
                 // failure. The owning runner detaches all of its DOS-owned
                 // continuations before reclaiming its records and frame.
-        return WriteStep(out step,
-                    ShellScriptStepStatus.PlatformFailure,
-                    command,
-                    (int)ShellCommandResult.Error,
-                    nextLine,
-                    nextOffset,
-                    lineLength);
+                goto CommandFailure;
             }
         return WriteStep(out step,
                 ShellScriptStepStatus.Waiting,
@@ -947,25 +927,13 @@ public static partial class ShellScriptEngine
             !platform.TryPublishCommandDiagnostics(state.Cli, in diagnostics) ||
              !ShellScriptFrameCodec.TryRecordResult(
                 ref platform, frame, commandResult))
-        {
-        return WriteStep(out step,
-                ShellScriptStepStatus.PlatformFailure,
-                command,
-                (int)ShellCommandResult.Error,
-                nextLine,
-                nextOffset,
-                lineLength);
-        }
+            goto CommandFailure;
 
         // A Skip/label owner may have moved the frame to a target.  Preserve
         // that guest-owned jump; ordinary commands advance to the next line.
 		if (!ShellScriptFrameCodec.TryReadCommandCompletion(ref platform, frame,
 				out var afterCommand))
-		{
-			return WriteStep(out step, ShellScriptStepStatus.PlatformFailure, command,
-				(int)ShellCommandResult.Error, nextLine, nextOffset,
-				lineLength);
-		}
+			goto CommandFailure;
 		var cursorUnchanged = afterCommand.CurrentLine == state.CurrentLine &&
 			afterCommand.CurrentOffset == state.CurrentOffset;
 		var commandStopsShell =
@@ -981,15 +949,7 @@ public static partial class ShellScriptEngine
 				? TryQueueDeferredCommand(ref platform, frame, deferredKind,
 					in compoundSplit.Deferred, nextLine, nextOffset)
 				: Advance(ref platform, frame, nextLine, nextOffset)))
-		{
-        return WriteStep(out step,
-                ShellScriptStepStatus.PlatformFailure,
-                command,
-                (int)ShellCommandResult.Error,
-                nextLine,
-                nextOffset,
-                lineLength);
-		}
+			goto CommandFailure;
 
 		var commandStatus = !continueCompound && MeetsFailureLimit(commandResult,
 			afterCommand.FailureLimit) && (afterCommand.Flags & ShellScriptFrameFlags.Interactive) == 0
@@ -1002,6 +962,10 @@ public static partial class ShellScriptEngine
             nextLine,
             nextOffset,
             lineLength);
+
+    CommandFailure:
+        return WriteStep(out step, ShellScriptStepStatus.PlatformFailure, command,
+            (int)ShellCommandResult.Error, nextLine, nextOffset, lineLength);
     }
 
     private static ShellScriptStepStatus ResumePendingCommand<TPlatform>(
