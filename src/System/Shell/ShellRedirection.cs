@@ -136,14 +136,14 @@ public static class ShellRedirectionParser
             !ValidSource(ref platform, source, sourceLength) ||
             !ValidWorkspace(ref platform, in workspace) ||
             (sourceLength != 0 &&
-             (RangesOverlap(source, sourceLength, workspace.Command,
-                     workspace.CommandCapacity) ||
-              RangesOverlap(source, sourceLength, workspace.InputPath,
-                     workspace.InputCapacity) ||
-              RangesOverlap(source, sourceLength, workspace.OutputPath,
-                     workspace.OutputCapacity) ||
-              RangesOverlap(source, sourceLength, workspace.ErrorPath,
-                     workspace.ErrorCapacity))))
+             (RangesOverlap(source, sourceLength, workspace._command,
+                     workspace._commandCapacity) ||
+              RangesOverlap(source, sourceLength, workspace._inputPath,
+                     workspace._inputCapacity) ||
+              RangesOverlap(source, sourceLength, workspace._outputPath,
+                     workspace._outputCapacity) ||
+              RangesOverlap(source, sourceLength, workspace._errorPath,
+                     workspace._errorCapacity))))
             return false;
 
         var input = APTR.Null;
@@ -164,79 +164,59 @@ public static class ShellRedirectionParser
             var value = platform.ReadUInt8(source, (int)position);
             if (value == 0)
                 return false;
-            if (leadingOnly && position >= argumentOffset && !IsWhitespace(value))
-            {
-                var redirection = value == '<' || value == '>' ||
-                    (value == '*' && position + 1 < sourceLength &&
-                     (platform.ReadUInt8(source, (int)position + 1) == '>' ||
-                      (position + 2 < sourceLength &&
-                       platform.ReadUInt8(source, (int)position + 1) == '<' &&
-                       platform.ReadUInt8(source, (int)position + 2) == '>')));
-                if (!redirection)
-                {
-                    if (!CopyRaw(ref platform, source, sourceLength, ref position,
-                            workspace.Command, workspace.CommandCapacity, ref written))
-                        return false;
-                    break;
-                }
-            }
-            if (value == ';' && !quote)
-            {
-                if (!CopyRaw(ref platform, source, sourceLength,
-                        ref position, workspace.Command,
-                        workspace.CommandCapacity, ref written))
-                    return false;
-                break;
-            }
-            if (value == '"')
-            {
-                quote = !quote;
-                if (!CopyByte(ref platform, workspace.Command,
-                        workspace.CommandCapacity, ref written, value))
-                    return false;
-                position++;
-                continue;
-            }
             var kind = RedirectionKind.None;
             uint operatorLength = 0;
             uint append = 0;
-            var atOperatorBoundary = position == 0 || IsWhitespace(
-                platform.ReadUInt8(source, (int)(position - 1)));
-            if (!quote && atOperatorBoundary && value == '<')
+            if (value == '<')
             {
                 kind = RedirectionKind.Input;
                 operatorLength = 1;
             }
-            else if (!quote && atOperatorBoundary && value == '>')
+            else if (value == '>')
             {
                 kind = RedirectionKind.Output;
                 operatorLength = 1;
-                if (position + 1 < sourceLength &&
-                    platform.ReadUInt8(source, (int)(position + 1)) == '>')
+            }
+            else if (value == '*' && position + 1 < sourceLength)
+            {
+                var next = platform.ReadUInt8(source, (int)position + 1);
+                if (next == '>')
                 {
-                    append = 1;
+                    kind = RedirectionKind.Error;
                     operatorLength = 2;
                 }
+                else if (next == '<' && position + 2 < sourceLength &&
+                    platform.ReadUInt8(source, (int)position + 2) == '>')
+                {
+                    kind = RedirectionKind.ErrorToOutput;
+                    operatorLength = 3;
+                }
             }
-            else if (!quote && atOperatorBoundary && value == '*' &&
-                position + 2 < sourceLength &&
-                platform.ReadUInt8(source, (int)(position + 1)) == '<' &&
-                platform.ReadUInt8(source, (int)(position + 2)) == '>')
+
+            // After Run's leading redirects, leave the child command untouched.
+            if ((leadingOnly && position >= argumentOffset &&
+                 kind == RedirectionKind.None && !IsWhitespace(value)) ||
+                (value == ';' && !quote))
             {
-                kind = RedirectionKind.ErrorToOutput;
-                operatorLength = 3;
+                if (!CopyRaw(ref platform, source, sourceLength, ref position,
+                        workspace._command, workspace._commandCapacity, ref written))
+                    return false;
+                break;
             }
-            else if (!quote && atOperatorBoundary && value == '*' &&
-                position + 1 < sourceLength &&
-                platform.ReadUInt8(source, (int)(position + 1)) == '>')
+
+            if (value == '"')
+                quote = !quote;
+            if (kind != RedirectionKind.None)
             {
-                kind = RedirectionKind.Error;
-                operatorLength = 2;
-                if (position + 2 < sourceLength && platform.ReadUInt8(
-                        source, (int)(position + 2)) == '>')
+                if (quote || (position != 0 && !IsWhitespace(
+                        platform.ReadUInt8(source, (int)position - 1))))
+                    kind = RedirectionKind.None;
+                else if ((kind == RedirectionKind.Output || kind == RedirectionKind.Error) &&
+                    position + operatorLength < sourceLength &&
+                    platform.ReadUInt8(source, (int)(position + operatorLength)) == '>')
                 {
                     append = 1;
-                    operatorLength = 3;
+                    operatorLength++;
                 }
             }
 
@@ -244,25 +224,25 @@ public static class ShellRedirectionParser
             {
                 if (value == '*')
                 {
-                    if (!CopyByte(ref platform, workspace.Command,
-                            workspace.CommandCapacity, ref written, value) ||
+                    if (!CopyByte(ref platform, workspace._command,
+                            workspace._commandCapacity, ref written, value) ||
                         ++position >= sourceLength ||
-                        !CopyByte(ref platform, workspace.Command,
-                            workspace.CommandCapacity, ref written,
+                        !CopyByte(ref platform, workspace._command,
+                            workspace._commandCapacity, ref written,
                             platform.ReadUInt8(source, (int)position)))
                         return false;
                     position++;
                     continue;
                 }
-                if (!CopyByte(ref platform, workspace.Command,
-                        workspace.CommandCapacity, ref written, value))
+                if (!CopyByte(ref platform, workspace._command,
+                        workspace._commandCapacity, ref written, value))
                     return false;
                 position++;
                 continue;
             }
 
-            if (!PutSeparator(ref platform, workspace.Command,
-                    workspace.CommandCapacity, ref written))
+            if (!PutSeparator(ref platform, workspace._command,
+                    workspace._commandCapacity, ref written))
                 return false;
             position += operatorLength;
             if (kind == RedirectionKind.ErrorToOutput)
@@ -282,19 +262,19 @@ public static class ShellRedirectionParser
             {
                 case RedirectionKind.Input:
                     if (input.IsNotNull) return false;
-                    path = workspace.InputPath;
-                    pathCapacity = workspace.InputCapacity;
+                    path = workspace._inputPath;
+                    pathCapacity = workspace._inputCapacity;
                     break;
                 case RedirectionKind.Output:
                     if (output.IsNotNull) return false;
-                    path = workspace.OutputPath;
-                    pathCapacity = workspace.OutputCapacity;
+                    path = workspace._outputPath;
+                    pathCapacity = workspace._outputCapacity;
                     break;
                 case RedirectionKind.Error:
                     if (errorRedirectSet) return false;
                     errorRedirectSet = true;
-                    path = workspace.ErrorPath;
-                    pathCapacity = workspace.ErrorCapacity;
+                    path = workspace._errorPath;
+                    pathCapacity = workspace._errorCapacity;
                     break;
                 default:
                     return false;
@@ -322,8 +302,8 @@ public static class ShellRedirectionParser
             }
         }
 
-        if (quote || !CopyByte(ref platform, workspace.Command,
-                workspace.CommandCapacity, ref written, 0))
+        if (quote || !CopyByte(ref platform, workspace._command,
+                workspace._commandCapacity, ref written, 0))
             return false;
         commandLength = written - 1;
         spec = default;
