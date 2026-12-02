@@ -1428,7 +1428,7 @@ public static partial class ShellScriptEngine
 		if (expansion.Phase ==
 			ShellScriptPromptExpansionPhase.ReadingCapture)
 			return ReadPromptCapture(ref platform, frame, in state, in workspace,
-				ref expansion, out commandResult);
+				default, ref expansion, out commandResult);
 
 		var cursor = expansion.Cursor;
 		while (ShellScriptPromptParser.TryNext(ref platform, in template,
@@ -1483,6 +1483,7 @@ public static partial class ShellScriptEngine
 	private static ShellScriptPromptProgress ReadPromptCapture<TPlatform>(
 		ref TPlatform platform, APTR frame, in ShellScriptFrameState state,
 		in ShellScriptStepWorkspace workspace,
+		in CommandExpansionBuffer commandBuffer,
 		ref ShellScriptPromptExpansionState expansion,
 		out int commandResult)
 		where TPlatform : struct, IShellPlatform, IShellScriptPlatform
@@ -1522,9 +1523,10 @@ public static partial class ShellScriptEngine
 		var count = platform.Read(captureInput, token, capacity);
 		if (count < 0 || unchecked((uint)count) > capacity)
 			return ShellScriptPromptProgress.Failed;
+		var commandCapture = state.DeferredCommand.Kind == ShellScriptDeferredCommandKind.CommandExpansion;
 		if (count != 0)
-			return (state.DeferredCommand.Kind == ShellScriptDeferredCommandKind.CommandExpansion
-				? AppendCommandCapture(ref platform, in workspace, token, unchecked((uint)count))
+			return (commandCapture
+				? AppendCommandText(ref platform, in commandBuffer, token, unchecked((uint)count), true)
 				: platform.Write(state.Output, token, unchecked((uint)count)) == count)
 				? ShellScriptPromptProgress.Continue
 				: ShellScriptPromptProgress.Failed;
@@ -1535,8 +1537,7 @@ public static partial class ShellScriptEngine
 			!platform.TryDeleteScriptPath(state.Cli,
 				workspace.PromptCapturePath, expansion.CapturePathLength))
 			return ShellScriptPromptProgress.Failed;
-		if (state.DeferredCommand.Kind == ShellScriptDeferredCommandKind.CommandExpansion &&
-			!TrimCommandCapture(ref platform, in workspace))
+		if (commandCapture && !TrimCommandCapture(ref platform, in commandBuffer))
 			return ShellScriptPromptProgress.Failed;
 		expansion.CaptureInput = BPTR.Null;
 		expansion.CapturePathLength = 0;

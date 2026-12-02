@@ -8,6 +8,13 @@ public static partial class ShellScriptEngine
 {
     private const uint CommandExpansionHeaderSize = 4;
 
+    private readonly struct CommandExpansionBuffer(APTR line, uint capacity, APTR template)
+    {
+        public readonly APTR Line = line;
+        public readonly uint Capacity = capacity;
+        public readonly APTR Template = template;
+    }
+
 #if COPPEROS_NATIVE_SHELL
     // Both positions fit in the runner's 4096-byte line workspace. The
     // template still starts immediately after this four-byte header.
@@ -86,25 +93,22 @@ public static partial class ShellScriptEngine
     }
 
     private static ShellScriptStepStatus StepCommandExpansion<TPlatform>(ref TPlatform platform,
-        APTR frame, in ShellScriptFrameState state, in ShellScriptStepWorkspace suppliedWorkspace,
+        APTR frame, in ShellScriptFrameState state, in ShellScriptStepWorkspace workspace,
         out ShellScriptStepResult step)
         where TPlatform : struct, IShellPlatform, IShellScriptPlatform
     {
-        var workspace = suppliedWorkspace;
-        if (workspace.PromptTemplate.IsNull)
-        {
-            if (!platform.TryEnsureScriptPromptTemplate(state.Cli, out var buffer, out var capacity))
-            {
-                return WritePlatformFailure(in state, 0, out step);
-            }
-            workspace.PromptTemplate = buffer; workspace.PromptTemplateCapacity = capacity;
-        }
+        var templateBuffer = workspace.PromptTemplate;
+        if (templateBuffer.IsNull &&
+            !platform.TryEnsureScriptPromptTemplate(state.Cli, out templateBuffer, out _))
+            return WritePlatformFailure(in state, 0, out step);
+        var buffer = new CommandExpansionBuffer(workspace.Line, workspace.LineCapacity, templateBuffer);
         var expansion = state.PromptExpansion;
         var command = ShellInternalCommand.Unknown;
         var result = state.LastResult;
         var progress = ShellScriptPromptProgress.Failed;
         if (expansion.Phase == ShellScriptPromptExpansionPhase.ReadingCapture)
-            progress = ReadPromptCapture(ref platform, frame, in state, in workspace, ref expansion, out result);
+            progress = ReadPromptCapture(ref platform, frame, in state, in workspace,
+                in buffer, ref expansion, out result);
         else if (expansion.Phase == ShellScriptPromptExpansionPhase.Expanding)
         {
             var template = new ShellScriptPromptTemplate
@@ -114,11 +118,11 @@ public static partial class ShellScriptEngine
             {
                 if (segment.Kind == ShellScriptPromptSegmentKind.End)
                 {
-                    if (CommandBufferLength(ref platform, in workspace, out var length))
+                    if (CommandBufferLength(ref platform, in buffer, out var length))
                     {
                         var deferred = state.DeferredCommand;
                         deferred.Kind = ShellScriptDeferredCommandKind.ExpandedLine;
-                        deferred.Text = new ShellScriptTextSlice(workspace.Line, length);
+                        deferred.Text = new ShellScriptTextSlice(buffer.Line, length);
                         if (ShellScriptFrameCodec.TrySetDeferredCommand(ref platform, frame, in deferred) &&
                             ShellScriptFrameCodec.TrySetPromptExpansion(ref platform, frame, default))
                             progress = ShellScriptPromptProgress.Ready;
@@ -126,16 +130,16 @@ public static partial class ShellScriptEngine
                 }
                 else if (segment.Kind == ShellScriptPromptSegmentKind.Literal)
                 {
-                    if (AppendCommandText(ref platform, in workspace, segment.Text, segment.Length, 0))
+                    if (AppendCommandText(ref platform, in buffer, segment.Text, segment.Length, false))
                     {
                         expansion.Cursor = segment.Next;
                         if (ShellScriptFrameCodec.TrySetPromptExpansion(ref platform, frame, in expansion))
                             progress = ShellScriptPromptProgress.Continue;
                     }
                 }
-                else if (CommandBufferLength(ref platform, in workspace, out var length))
+                else if (CommandBufferLength(ref platform, in buffer, out var length))
                 {
-                    RememberCaptureStart(ref platform, in workspace, length);
+                    RememberCaptureStart(ref platform, in buffer, length);
                     progress = ExecutePromptCommand(ref platform, frame, in state, in workspace,
                         in segment, ref expansion, out command, out result);
                 }
@@ -148,93 +152,88 @@ public static partial class ShellScriptEngine
     }
 
     private static unsafe bool CommandBufferLength<TPlatform>(ref TPlatform platform,
-        in ShellScriptStepWorkspace workspace, out uint length)
+        in CommandExpansionBuffer buffer, out uint length)
         where TPlatform : struct, IShellPlatform
     {
 #if COPPEROS_NATIVE_SHELL
-        length = CommandExpansionAt(workspace.PromptTemplate)->Length;
+        length = CommandExpansionAt(buffer.Template)->Length;
 #else
-        if (workspace.LineCapacity > (uint)ushort.MaxValue + 1)
+        if (buffer.Capacity > (uint)ushort.MaxValue + 1)
         {
             length = 0;
-            while (length < workspace.LineCapacity && platform.ReadUInt8(workspace.Line, (int)length) != 0)
+            while (length < buffer.Capacity && platform.ReadUInt8(buffer.Line, (int)length) != 0)
                 length++;
         }
         else
         {
-            length = platform.ReadUInt16(workspace.PromptTemplate, 0);
+            length = platform.ReadUInt16(buffer.Template, 0);
         }
 #endif
-        return length < workspace.LineCapacity;
+        return length < buffer.Capacity;
     }
 
     private static unsafe void RememberCaptureStart<TPlatform>(ref TPlatform platform,
-        in ShellScriptStepWorkspace workspace, uint length) where TPlatform : struct, IShellPlatform
+        in CommandExpansionBuffer buffer, uint length) where TPlatform : struct, IShellPlatform
     {
 #if COPPEROS_NATIVE_SHELL
-        CommandExpansionAt(workspace.PromptTemplate)->CaptureStart = (ushort)length;
+        CommandExpansionAt(buffer.Template)->CaptureStart = (ushort)length;
 #else
-        if (workspace.LineCapacity > (uint)ushort.MaxValue + 1)
-            platform.WriteUInt32(workspace.PromptTemplate, 0, length);
+        if (buffer.Capacity > (uint)ushort.MaxValue + 1)
+            platform.WriteUInt32(buffer.Template, 0, length);
         else
-            platform.WriteUInt16(workspace.PromptTemplate, 2, (ushort)length);
+            platform.WriteUInt16(buffer.Template, 2, (ushort)length);
 #endif
     }
 
     private static unsafe void FinishCommandText<TPlatform>(ref TPlatform platform,
-        in ShellScriptStepWorkspace workspace, uint length) where TPlatform : struct, IShellPlatform
+        in CommandExpansionBuffer buffer, uint length) where TPlatform : struct, IShellPlatform
     {
-        platform.WriteUInt8(workspace.Line, (int)length, 0);
+        platform.WriteUInt8(buffer.Line, (int)length, 0);
 #if COPPEROS_NATIVE_SHELL
-        CommandExpansionAt(workspace.PromptTemplate)->Length = (ushort)length;
+        CommandExpansionAt(buffer.Template)->Length = (ushort)length;
 #else
-        if (workspace.LineCapacity <= (uint)ushort.MaxValue + 1)
-            platform.WriteUInt16(workspace.PromptTemplate, 0, (ushort)length);
+        if (buffer.Capacity <= (uint)ushort.MaxValue + 1)
+            platform.WriteUInt16(buffer.Template, 0, (ushort)length);
 #endif
     }
 
-    private static bool AppendCommandCapture<TPlatform>(ref TPlatform platform,
-        in ShellScriptStepWorkspace workspace, APTR text, uint count)
-        where TPlatform : struct, IShellPlatform =>
-        AppendCommandText(ref platform, in workspace, text, count, 1);
-
     private static bool AppendCommandText<TPlatform>(ref TPlatform platform,
-        in ShellScriptStepWorkspace workspace, APTR text, uint count, uint capture)
+        in CommandExpansionBuffer buffer, APTR text, uint count, bool capture)
         where TPlatform : struct, IShellPlatform
     {
-        if (!CommandBufferLength(ref platform, in workspace, out var length) ||
-            count >= workspace.LineCapacity - length) return false;
+        if (!CommandBufferLength(ref platform, in buffer, out var length) ||
+            count >= buffer.Capacity - length) return false;
         for (uint i = 0; i < count; i++)
         {
             var ch = platform.ReadUInt8(text, (int)i);
             if (ch == 0) break;
-            if (capture != 0 && (ch == 10 || ch == 13)) ch = (byte)' ';
-            platform.WriteUInt8(workspace.Line, (int)length++, ch);
+            if (capture && ch is 10 or 13) ch = (byte)' ';
+            platform.WriteUInt8(buffer.Line, (int)length++, ch);
         }
-        FinishCommandText(ref platform, in workspace, length);
+        FinishCommandText(ref platform, in buffer, length);
         return true;
     }
 
     private static unsafe bool TrimCommandCapture<TPlatform>(ref TPlatform platform,
-        in ShellScriptStepWorkspace workspace)
+        in CommandExpansionBuffer buffer)
         where TPlatform : struct, IShellPlatform
     {
-        if (!CommandBufferLength(ref platform, in workspace, out var length)) return false;
+        if (!CommandBufferLength(ref platform, in buffer, out var length)) return false;
 #if COPPEROS_NATIVE_SHELL
-        var start = CommandExpansionAt(workspace.PromptTemplate)->CaptureStart;
+        var start = CommandExpansionAt(buffer.Template)->CaptureStart;
 #else
-        var start = workspace.LineCapacity > (uint)ushort.MaxValue + 1
-            ? platform.ReadUInt32(workspace.PromptTemplate, 0)
-            : platform.ReadUInt16(workspace.PromptTemplate, 2);
+        var start = buffer.Capacity > (uint)ushort.MaxValue + 1
+            ? platform.ReadUInt32(buffer.Template, 0)
+            : platform.ReadUInt16(buffer.Template, 2);
 #endif
         if (start > length) return false;
         while (length > start)
         {
-            var ch = platform.ReadUInt8(workspace.Line, (int)(length - 1));
+            var ch = platform.ReadUInt8(buffer.Line, (int)(length - 1));
             if (ch != (byte)' ' && ch != (byte)'\t') break;
             length--;
         }
-        FinishCommandText(ref platform, in workspace, length);
+        FinishCommandText(ref platform, in buffer, length);
         return true;
     }
 }
