@@ -132,8 +132,7 @@ internal static class PublicShellCommandLookup
         result.PathLength = 0;
         var file = PublicShellFileServices.OpenInput(dos, path, length);
         if (file.IsNull) return true;
-        var info = APTR.FromPointer(global::Amiga.Exec.AllocMem(FileInfoBlock.SizeInBytes,
-            global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
+        var info = ShellExecMemory.AllocateCleared(FileInfoBlock.SizeInBytes);
         if (info.IsNull)
         {
             _ = PublicShellFileServices.Close(dos, file);
@@ -145,7 +144,7 @@ internal static class PublicShellCommandLookup
         var error = PublicShellFileServices.GetError(dos);
         var protection = examined ? (FileProtection)((FileInfoBlock*)info.Raw)->Protection : 0;
         var closed = PublicShellFileServices.Close(dos, file) != 0;
-        global::Amiga.Exec.FreeMem(info.Raw, FileInfoBlock.SizeInBytes);
+        ShellExecMemory.Free(info, FileInfoBlock.SizeInBytes);
         if (!examined || !closed)
         {
             if (!examined) PublicShellFileServices.SetError(dos, (DOS.Error)error);

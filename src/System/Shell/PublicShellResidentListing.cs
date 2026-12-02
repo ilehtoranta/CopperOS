@@ -107,8 +107,7 @@ internal static class PublicShellResidentListing
         var used = 0u;
         while (error == DOS.Error.None)
         {
-            snapshot = APTR.FromPointer(global::Amiga.Exec.AllocMem(capacity,
-                global::Amiga.Exec.MemoryFlags.Public));
+            snapshot = ShellExecMemory.Allocate(capacity);
             if (snapshot.IsNull) { error = DOS.Error.NoFreeStore; break; }
             used = 0;
             global::Amiga.Exec.Forbid();
@@ -118,7 +117,7 @@ internal static class PublicShellResidentListing
             var capturedError = PublicShellFileServices.GetError(dos);
             global::Amiga.Exec.Permit();
             if (status == 0) break;
-            global::Amiga.Exec.FreeMem(snapshot.Raw, capacity);
+            ShellExecMemory.Free(snapshot, capacity);
             snapshot = APTR.Null;
             if (status != 1)
             { error = capturedError == 0 ? DOS.Error.ObjectWrongType : (DOS.Error)capturedError; break; }
@@ -128,28 +127,28 @@ internal static class PublicShellResidentListing
         var success = false;
         if (error == DOS.Error.None)
         {
-            var buffer = (OutputBuffer*)global::Amiga.Exec.AllocMem((uint)sizeof(OutputBuffer),
-                global::Amiga.Exec.MemoryFlags.Public).Raw;
-            if (buffer == null) error = DOS.Error.NoFreeStore;
+            var bufferAddress = ShellExecMemory.Allocate((uint)sizeof(OutputBuffer));
+            if (bufferAddress.IsNull) error = DOS.Error.NoFreeStore;
             else
             {
                 // Reconcile any earlier buffered output before the bulk DOS
                 // writes, preserving order on a caller-owned output handle.
+                var buffer = (OutputBuffer*)bufferAddress.Raw;
                 buffer->Dos = dos;
                 buffer->Output = output;
                 buffer->Count = 0;
-                var writer = new BufferedWriter { Context = APTR.FromPointer((uint)buffer) };
+                var writer = new BufferedWriter { Context = bufferAddress };
                 success = ShellPacketDosVectors.Flush(dos, output) != 0 &&
                     ShellResidentListFormatter.WriteHeader(ref writer, output) &&
                     WriteEntries(ref shell, ref writer, cli, output, snapshot, used, includeSystem) &&
                     writer.Drain();
                 var writeError = PublicShellFileServices.GetError(dos);
-                global::Amiga.Exec.FreeMem((uint)buffer, (uint)sizeof(OutputBuffer));
+                ShellExecMemory.Free(bufferAddress, (uint)sizeof(OutputBuffer));
                 PublicShellFileServices.SetError(dos, (DOS.Error)writeError);
             }
             if (!success && error == DOS.Error.None) error = (DOS.Error)PublicShellFileServices.GetError(dos);
         }
-        if (snapshot.IsNotNull) global::Amiga.Exec.FreeMem(snapshot.Raw, capacity);
+        if (snapshot.IsNotNull) ShellExecMemory.Free(snapshot, capacity);
         if (!success && error == DOS.Error.None) error = DOS.Error.ObjectWrongType;
         ShellDosLibrary.Close(dos, error);
         return success;

@@ -9,9 +9,8 @@ public unsafe struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
 {
     public PublicShellPathPlatform(APTR dos) => Dos = dos;
     private APTR Dos;
-    public APTR Allocate(uint size) => APTR.FromPointer(global::Amiga.Exec.AllocMem(size,
-        global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
-    public void Free(APTR address, uint size) => global::Amiga.Exec.FreeMem(address.Raw, size);
+    public APTR Allocate(uint size) => ShellExecMemory.AllocateCleared(size);
+    public void Free(APTR address, uint size) => ShellExecMemory.Free(address, size);
     // DOS owns cli_CommandDir after publication and retires each PathLock
     // with FreeVec when the process exits. Use the same allocator when we
     // replace a path ourselves, including for DOS-created inherited nodes.

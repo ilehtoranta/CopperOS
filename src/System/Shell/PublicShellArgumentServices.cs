@@ -58,7 +58,7 @@ public static class PublicShellArgumentServices
         }
         var incomingError = PublicShellArgumentVectors.IoErr(dos);
         var size = (uint)sizeof(ArgumentOwner) + length + 2;
-        var owner = APTR.FromPointer(global::Amiga.Exec.AllocMem(size, global::Amiga.Exec.MemoryFlags.Public));
+        var owner = ShellExecMemory.Allocate(size);
         if (owner.IsNull)
         {
             _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.NoFreeStore);
@@ -67,7 +67,7 @@ public static class PublicShellArgumentServices
         var arguments = PublicShellArgumentVectors.AllocDosObject(dos, (uint)DosObjectType.RdArgs, APTR.Null);
         if (arguments.IsNull)
         {
-            global::Amiga.Exec.FreeMem(owner.Raw, size);
+            ShellExecMemory.Free(owner, size);
             _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.NoFreeStore);
             return APTR.Null;
         }
@@ -108,7 +108,7 @@ public static class PublicShellArgumentServices
         var error = PublicShellArgumentVectors.IoErr(dos);
         PublicShellArgumentVectors.FreeArgs(dos, arguments);
         PublicShellArgumentVectors.FreeDosObject(dos, (uint)DosObjectType.RdArgs, arguments);
-        global::Amiga.Exec.FreeMem(owner.Raw, size);
+        ShellExecMemory.Free(owner, size);
         _ = PublicShellArgumentVectors.SetIoErr(dos, error);
     }
 
@@ -124,8 +124,7 @@ public static class PublicShellArgumentServices
             return false;
         }
         const uint size = CSource.Size + TokenBytes + 1;
-        var memory = APTR.FromPointer(global::Amiga.Exec.AllocMem(size,
-            global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
+        var memory = ShellExecMemory.AllocateCleared(size);
         if (memory.IsNull)
         {
             _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.NoFreeStore);
@@ -140,7 +139,7 @@ public static class PublicShellArgumentServices
         input->Length = (int)length;
         var kind = PublicShellArgumentVectors.ReadItem(dos, buffer, (int)TokenBytes, memory);
         var cursor = unchecked((uint)input->CurrentCharacter);
-        global::Amiga.Exec.FreeMem(memory.Raw, size);
+        ShellExecMemory.Free(memory, size);
         if (cursor > length)
         {
             _ = PublicShellArgumentVectors.SetIoErr(dos, (int)DOS.Error.ObjectWrongType);

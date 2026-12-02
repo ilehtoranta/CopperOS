@@ -80,7 +80,7 @@ internal static class PublicShellStreamLeaseCore
     {
         lease = APTR.Null;
         if ((owned & bit) == 0) return true;
-        lease = APTR.FromPointer(global::Amiga.Exec.AllocMem(Bytes, global::Amiga.Exec.MemoryFlags.Public));
+        lease = ShellExecMemory.Allocate(Bytes);
         if (lease.IsNull) return false;
         var record = (StreamLease*)lease.Raw;
         record->References = 1;
@@ -91,7 +91,7 @@ internal static class PublicShellStreamLeaseCore
     }
 
     private static void FreeNew(APTR lease)
-    { if (lease.IsNotNull) global::Amiga.Exec.FreeMem(lease.Raw, Bytes); }
+    { if (lease.IsNotNull) ShellExecMemory.Free(lease, Bytes); }
 
     private static bool ValidOptional(ref CopperSharpNativeDosPlatform memory, APTR lease) =>
         lease.IsNull || IsValid(ref memory, lease);
@@ -151,7 +151,7 @@ internal static class PublicShellStreamLeaseCore
         if (handle.IsNotNull)
         {
             _ = PublicShellFileServices.Close(dos, handle);
-            global::Amiga.Exec.FreeMem(lease.Raw, Bytes);
+            ShellExecMemory.Free(lease, Bytes);
         }
     }
 }

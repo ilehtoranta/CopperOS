@@ -192,10 +192,9 @@ internal static class PublicShellNewProcessCore
         return result;
     }
 
-    private static APTR Allocate(uint bytes) => APTR.FromPointer(global::Amiga.Exec.AllocMem(bytes,
-        global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
+    private static APTR Allocate(uint bytes) => ShellExecMemory.AllocateCleared(bytes);
     private static void Free(APTR address, uint bytes)
-    { if (address.IsNotNull) global::Amiga.Exec.FreeMem(address.Raw, bytes); }
+    { if (address.IsNotNull) ShellExecMemory.Free(address, bytes); }
     private static APTR Text(CString value) => APTR.FromPointer(CString.ToUInt32(value));
     private static uint Length(APTR text)
     { uint length = 0; while (APTR.ReadUInt8(text, (int)length) != 0) length++; return length; }

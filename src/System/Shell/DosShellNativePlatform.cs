@@ -37,12 +37,10 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		ShellDosLibrary.Close(library, (DOS.Error)savedError);
 		return length != 0 && length < capacity;
 	}
-	public APTR AllocateRunnerMemory(uint size) => APTR.FromPointer(
-		global::Amiga.Exec.AllocMem(size,
-			global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
+	public APTR AllocateRunnerMemory(uint size) => ShellExecMemory.AllocateCleared(size);
 	public void FreeRunnerMemory(APTR address, uint size)
 	{
-		if (address.IsNotNull && size != 0) global::Amiga.Exec.FreeMem(address.Raw, size);
+		if (address.IsNotNull && size != 0) ShellExecMemory.Free(address, size);
 	}
 	public APTR CurrentRunnerProcess() => ShellProcessLookup.CurrentTask();
 	public APTR CurrentVariableProcess() => CurrentRunnerProcess();

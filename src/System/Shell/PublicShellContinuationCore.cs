@@ -46,12 +46,11 @@ internal static unsafe class PublicShellContinuationCore
         if ((value.Flags & (uint)ShellProcessContinuationFlags.RecordOwned) != 0 &&
             (!shell.TryFindFrame(cli, out ownedFrame) ||
              !ShellFrameResources.IsContinuationOwned(ref shell, ownedFrame, record))) return false;
-        var node = APTR.FromPointer(global::Amiga.Exec.AllocMem(Bytes,
-            global::Amiga.Exec.MemoryFlags.Public | global::Amiga.Exec.MemoryFlags.Clear));
+        var node = ShellExecMemory.AllocateCleared(Bytes);
         if (node.IsNull) { failure = DOS.Error.NoFreeStore; return false; }
         if (!PublicShellTaskIdentity.TryReserve(node, TaskName(node), PublicShellTaskIdentity.NameBytes, out reservation))
         {
-            global::Amiga.Exec.FreeMem(node.Raw, Bytes);
+            ShellExecMemory.Free(node, Bytes);
             failure = DOS.Error.NoFreeStore;
             return false;
         }
@@ -65,7 +64,7 @@ internal static unsafe class PublicShellContinuationCore
         if (!ShellProcessState.TrySetContinuationHead(ref shell, cli, node))
         {
             PublicShellTaskIdentity.Release(reservation);
-            global::Amiga.Exec.FreeMem(node.Raw, Bytes);
+            ShellExecMemory.Free(node, Bytes);
             reservation = APTR.Null;
             return false;
         }
@@ -82,7 +81,7 @@ internal static unsafe class PublicShellContinuationCore
     {
         if (!Unlink(ref shell, cli, owner)) return false;
         PublicShellTaskIdentity.Release(reservation);
-        global::Amiga.Exec.FreeMem(owner.Raw, Bytes);
+        ShellExecMemory.Free(owner, Bytes);
         return true;
     }
 
@@ -98,7 +97,7 @@ internal static unsafe class PublicShellContinuationCore
         var detached = entry->Attached == 0;
         if (detached) entry->Marker = 0;
         global::Amiga.Exec.Permit();
-        if (detached) global::Amiga.Exec.FreeMem(owner.Raw, Bytes);
+        if (detached) ShellExecMemory.Free(owner, Bytes);
     }
 
     public static bool Poll(ref DosShellNativePlatform shell, APTR cli, APTR record,
@@ -150,7 +149,7 @@ internal static unsafe class PublicShellContinuationCore
             !Unlink(ref shell, cli, owner)) return false;
         if (!FreeOwnedRecord(ref shell, owner)) return false;
         ((ContinuationOwner*)owner.Raw)->Marker = 0;
-        global::Amiga.Exec.FreeMem(owner.Raw, Bytes);
+        ShellExecMemory.Free(owner, Bytes);
         return true;
     }
 
@@ -189,7 +188,7 @@ internal static unsafe class PublicShellContinuationCore
         var done = entry->Done != 0;
         if (done) entry->Marker = 0;
         global::Amiga.Exec.Permit();
-        if (done) global::Amiga.Exec.FreeMem(owner.Raw, Bytes);
+        if (done) ShellExecMemory.Free(owner, Bytes);
         return true;
     }
 
