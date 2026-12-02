@@ -28,40 +28,29 @@ public static class FaultCommand
         in CommandInvocation invocation, APTR tokenBuffer, uint tokenCapacity)
         where TPlatform : struct, IShellPlatform
         => ExecuteCore(ref platform, in invocation, tokenBuffer, tokenCapacity,
-            APTR.Null, MaximumErrorCodes * 4, true);
+            APTR.Null, MaximumErrorCodes * ReadArgsLongValueRecord.Size, true);
 
-    private static int ExecuteCore<TPlatform>(ref TPlatform platform,
+    private static unsafe int ExecuteCore<TPlatform>(ref TPlatform platform,
         in CommandInvocation invocation, APTR tokenBuffer, uint tokenCapacity,
         APTR errorCodeBuffer, uint errorCodeCapacity, bool useReadArgsStorage)
         where TPlatform : struct, IShellPlatform
     {
         if (invocation.Output.IsNull || tokenBuffer.IsNull ||
             tokenCapacity == 0 ||
-            errorCodeCapacity < 4 ||
-            errorCodeCapacity > MaximumErrorCodes * 4 ||
+            errorCodeCapacity < ReadArgsLongValueRecord.Size ||
+            errorCodeCapacity > MaximumErrorCodes * ReadArgsLongValueRecord.Size ||
             (!useReadArgsStorage && (errorCodeBuffer.IsNull ||
              errorCodeBuffer.Raw > uint.MaxValue - errorCodeCapacity ||
              !platform.IsMapped(errorCodeBuffer, errorCodeCapacity))))
             return (int)ShellCommandResult.Fail;
 
-        uint codeCapacity = errorCodeCapacity / 4;
-        var codes = default(FaultErrorCodeBuffer);
-        if (!useReadArgsStorage && !FaultErrorCodeBufferCodec.TryCreate(ref platform,
-                errorCodeBuffer, errorCodeCapacity, out codes))
-            return (int)ShellCommandResult.Fail;
         if (!ReadArgsCommandSupport.TryRead(ref platform, in invocation,
                 tokenBuffer, tokenCapacity, ReadArgsCommandTemplate.Fault,
                 ReadArgsPointerResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
 
         if (!ReadArgsPointerResultRecordCodec.TryRead(ref platform,
-                resultArray, out var parsed))
-        {
-            platform.FreeArgs(rdArgs);
-            return (int)ShellCommandResult.Error;
-        }
-        var listAddress = parsed.Value;
-        if (listAddress.IsNull)
+                resultArray, out var parsed) || parsed.Value.IsNull)
         {
             platform.FreeArgs(rdArgs);
             return (int)ShellCommandResult.Error;
@@ -71,43 +60,42 @@ public static class FaultCommand
         // Flatten only each list slot already validated by the cursor; the next
         // pointer and terminal word remain intact. FreeArgs uses its allocation
         // chain, independently of these caller-owned result values.
-        if (useReadArgsStorage)
-            codes = new FaultErrorCodeBuffer { Base = listAddress, CapacityBytes = errorCodeCapacity };
-
+        var codes = errorCodeBuffer;
+        if (useReadArgsStorage) codes = parsed.Value;
+        var codeCapacity = errorCodeCapacity / ReadArgsLongValueRecord.Size;
+        var count = 0u;
+        var result = ShellCommandResult.Error;
         while (true)
         {
-            if (!ReadArgsPointerVector.TryRead(ref platform, listAddress, codes.Count, out var numberAddress))
+            if (!ReadArgsPointerVector.TryRead(ref platform, parsed.Value, count, out var numberAddress))
             {
-                platform.FreeArgs(rdArgs);
-                return (int)ShellCommandResult.Fail;
+                result = ShellCommandResult.Fail;
+                break;
             }
             if (numberAddress.IsNull)
-                break;
-            if (codes.Count >= codeCapacity)
             {
-                platform.FreeArgs(rdArgs);
-                return (int)ShellCommandResult.Error;
+                if (count != 0) result = ShellCommandResult.Ok;
+                break;
             }
+            if (count >= codeCapacity) break;
             if (!ReadArgsLongValueRecordCodec.TryRead(ref platform,
                     numberAddress, out var errorCode))
             {
-                platform.FreeArgs(rdArgs);
-                return (int)ShellCommandResult.Fail;
+                result = ShellCommandResult.Fail;
+                break;
             }
-            if (!FaultErrorCodeBufferCodec.TryAppend(ref platform,
-                    ref codes, unchecked((uint)errorCode.Value)))
-            {
-                platform.FreeArgs(rdArgs);
-                return (int)ShellCommandResult.Fail;
-            }
+#if COPPEROS_NATIVE_SHELL
+            ((ReadArgsLongValueRecord*)codes.Raw)[count].Value = errorCode.Value;
+#else
+            platform.WriteUInt32(codes, (int)(count * ReadArgsLongValueRecord.Size),
+                unchecked((uint)errorCode.Value));
+#endif
+            count++;
         }
-        if (codes.Count == 0)
-        {
+        if (!useReadArgsStorage || result != ShellCommandResult.Ok)
             platform.FreeArgs(rdArgs);
-            return (int)ShellCommandResult.Error;
-        }
-        if (!useReadArgsStorage) platform.FreeArgs(rdArgs);
-        var written = platform.TryWriteFault(invocation.Output, codes.Base, codes.Count);
+        if (result != ShellCommandResult.Ok) return (int)result;
+        var written = platform.TryWriteFault(invocation.Output, codes, count);
         if (useReadArgsStorage) platform.FreeArgs(rdArgs);
         return written ? (int)ShellCommandResult.Ok : (int)ShellCommandResult.Fail;
     }
