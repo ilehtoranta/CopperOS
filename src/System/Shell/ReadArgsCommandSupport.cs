@@ -241,9 +241,10 @@ internal static class ReadArgsCommandSupport
 #endif
     }
 
-    public static int CStringLength<TPlatform>(
+#if !COPPEROS_NATIVE_SHELL
+    private static int CStringLength<TPlatform>(
         ref TPlatform platform,
-        APTR value,
+        CONST_STRPTR value,
         uint maximum)
         where TPlatform : struct, IShellPlatform
     {
@@ -258,8 +259,9 @@ internal static class ReadArgsCommandSupport
         }
         return -1;
     }
+#endif
 
-    public static bool CopyCString<TPlatform>(
+    public static unsafe bool CopyCString<TPlatform>(
         ref TPlatform platform,
         APTR source,
         APTR destination,
@@ -268,16 +270,27 @@ internal static class ReadArgsCommandSupport
         where TPlatform : struct, IShellPlatform
     {
         length = 0;
+#if COPPEROS_NATIVE_SHELL
+        var measured = ShellCString.Measure(source, 65536);
+#else
         var measured = CStringLength(ref platform, source, 65536);
+#endif
         if (measured < 0 || (uint)measured > destinationCapacity ||
             (measured != 0 && (destination.IsNull ||
              !platform.IsMapped(destination, (uint)measured))))
             return false;
+#if COPPEROS_NATIVE_SHELL
+        // The DOS platform copies bytes forward, including for overlapping buffers.
+        if (measured != 0) platform.Copy(source, destination, (uint)measured);
+        if (destination.IsNotNull && destinationCapacity > (uint)measured)
+            ((byte*)destination.Raw)[measured] = 0;
+#else
         for (var index = 0; index < measured; index++)
             platform.WriteUInt8(destination, index,
                 platform.ReadUInt8(source, index));
         if (destination.IsNotNull && destinationCapacity > (uint)measured)
             platform.WriteUInt8(destination, measured, 0);
+#endif
         length = (uint)measured;
         return true;
     }

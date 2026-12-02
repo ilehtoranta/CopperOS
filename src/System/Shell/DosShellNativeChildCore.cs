@@ -79,8 +79,8 @@ internal static class DosShellNativeChildCore
 		int result;
 		if (arguments.IsNotNull)
 		{
-			var argumentLength = CStringLength(arguments,
-				MaximumArgumentLength);
+			var argumentLength = unchecked((uint)ShellCString.Measure(arguments,
+				MaximumArgumentLength + 1));
 			if (argumentLength > MaximumArgumentLength)
 				return unchecked((uint)ShellCommandResult.Fail);
 			// This entry consumes pr_Arguments directly. Drain only its startup
@@ -194,15 +194,5 @@ internal static class DosShellNativeChildCore
 			}
 		}
 		return status;
-	}
-
-	private static unsafe uint CStringLength(APTR text, uint maximum)
-	{
-		// CopperSharpNativeDosPlatform maps native bytes up to the address-space limit.
-		var available = uint.MaxValue - text.Raw;
-		var bytes = (byte*)text.Raw;
-		for (var length = 0u; length <= maximum && length < available; length++)
-			if (bytes[length] == 0) return length;
-		return maximum + 1;
 	}
 }

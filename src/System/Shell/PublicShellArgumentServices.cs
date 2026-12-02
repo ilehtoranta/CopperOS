@@ -20,7 +20,7 @@ public static class PublicShellArgumentServices
     }
 
     /// <summary>Consumes an already supplied command prefix through DOS buffered input.</summary>
-    public static bool ConsumeInputPrefix(APTR dos, BPTR input, APTR source, uint length)
+    public static unsafe bool ConsumeInputPrefix(APTR dos, BPTR input, APTR source, uint length)
     {
         if (dos.IsNull || (length != 0 && (input.IsNull || source.IsNull ||
             source.Raw > uint.MaxValue - length)))
@@ -29,15 +29,18 @@ public static class PublicShellArgumentServices
             return false;
         }
         var previousError = PublicShellFileServices.GetError(dos);
-        for (var i = 0u; i < length; i++)
+        var bytes = (byte*)source.Raw;
+        while (length != 0)
         {
             var value = PublicShellFileVectors.FGetC(dos, input);
-            if (value < 0 || value != APTR.ReadUInt8(source, (int)i))
+            if (value < 0 || value != *bytes)
             {
                 if (value >= 0 || PublicShellFileServices.GetError(dos) == 0)
                     PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
                 return false;
             }
+            bytes++;
+            length--;
         }
         PublicShellFileServices.SetError(dos, (DOS.Error)previousError);
         return true;
@@ -71,13 +74,13 @@ public static class PublicShellArgumentServices
         var header = (ArgumentOwner*)owner.Raw;
         var text = APTR.FromPointer(owner.Raw + (uint)sizeof(ArgumentOwner));
         if (length != 0) global::Amiga.Exec.CopyMem(source, text, length);
-        var inputLength = length;
-        if (length == 0 || APTR.ReadUInt8(text, (int)length - 1) != (byte)'\n')
-            APTR.WriteUInt8(text, (int)inputLength++, (byte)'\n');
-        APTR.WriteUInt8(text, (int)inputLength, 0);
+        var end = (byte*)text.Raw + length;
+        if (length == 0 || end[-1] != (byte)'\n')
+            *end++ = (byte)'\n';
+        *end = 0;
         var rdArgs = (RDArgs*)arguments.Raw;
         rdArgs->Source.Buffer = text;
-        rdArgs->Source.Length = (int)inputLength;
+        rdArgs->Source.Length = (int)((uint)end - text.Raw);
         rdArgs->Source.CurrentCharacter = 0;
         _ = PublicShellArgumentVectors.SetIoErr(dos, incomingError);
         var parsed = PublicShellArgumentVectors.ReadArgs(dos, template, results, arguments);
