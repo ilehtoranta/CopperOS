@@ -200,13 +200,8 @@ internal static unsafe class PublicShellVariableServices
     private static bool IsSpace(byte ch) => ch is (byte)' ' or (byte)'\t';
 
     private static bool ValidCurrentCli<TMemory>(ref TMemory memory, APTR cli)
-        where TMemory : struct, IAmigaGuestMemory
-    {
-        var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
-        return cli.IsNotNull && task.IsNotNull && DosProcessCodec.IsMapped(ref memory, task) &&
-            DosCommandLineInterfaceCodec.IsMapped(ref memory, cli) &&
-            ((Process*)task.Raw)->CommandLineInterface.Address == cli;
-    }
+        where TMemory : struct, IAmigaGuestMemory =>
+        ShellProcessLookup.FindCliOwner(ref memory, cli, requireMappedCli: true).IsNotNull;
 
     private static bool ValidString<TMemory>(ref TMemory memory, APTR text, uint length, bool emptyAllowed)
         where TMemory : struct, IAmigaGuestMemory

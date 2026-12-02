@@ -34,10 +34,8 @@ internal static class PublicShellNewProcessCore
         DOS.Error failure;
         var launched = false;
         var memory = new CopperSharpNativeDosPlatform();
-        var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
-        var process = (Process*)task.Raw;
-        if (cli.IsNull || task.IsNull || !DosProcessCodec.IsMapped(ref memory, task) ||
-            process->CommandLineInterface.Address != cli ||
+        var task = ShellProcessLookup.FindCliOwner(ref memory, cli);
+        if (task.IsNull ||
             (kind != ShellLaunchKind.NewCli && kind != ShellLaunchKind.NewShell &&
              kind != ShellLaunchKind.Cli))
         {

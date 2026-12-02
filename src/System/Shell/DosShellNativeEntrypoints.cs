@@ -49,7 +49,7 @@ public static class DosShellNativeEntrypoints
 	/// <summary>Starts a Shell launched by a standard DOS startup packet.</summary>
 	public static uint PacketShellTaskEntry()
 	{
-		var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+		var task = ShellProcessLookup.CurrentTask();
 		return task.IsNull ? 20u : DosShellPacketStartup.Run(task);
 	}
 

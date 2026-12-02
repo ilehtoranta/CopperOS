@@ -137,12 +137,8 @@ internal static class PublicShellPromptServices
 
     private static unsafe Process* CurrentProcess(APTR cli)
     {
-        var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         var memory = new CopperSharpNativeDosPlatform();
-        if (cli.IsNull || task.IsNull || !DosProcessCodec.IsMapped(ref memory, task) ||
-            !DosCommandLineInterfaceCodec.IsMapped(ref memory, cli)) return null;
-        var process = (Process*)task.Raw;
-        return process->CommandLineInterface.Address == cli ? process : null;
+        return (Process*)ShellProcessLookup.FindCliOwner(ref memory, cli, requireMappedCli: true).Raw;
     }
 
     private static unsafe bool ReadBstr(BPTR pointer, out ShellScriptTextSlice slice)

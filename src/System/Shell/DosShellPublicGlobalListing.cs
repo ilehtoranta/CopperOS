@@ -14,7 +14,7 @@ internal static class PublicShellGlobalListing
         result = (int)ShellCommandResult.Fail;
         var library = ShellDosLibrary.Open();
         if (library.IsNull) return false;
-        var process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        var process = ShellProcessLookup.CurrentTask();
         var cli = APTR.Null;
         if (process.IsNotNull)
             cli = ((Process*)process.Raw)->CommandLineInterface.Address;

@@ -13,7 +13,7 @@ internal static class PublicShellWorkerStartup
 
     internal static unsafe APTR ReceiveCurrentMessage(out APTR task)
     {
-        task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        task = ShellProcessLookup.CurrentTask();
         if (task.IsNull) return APTR.Null;
         var process = (Process*)task.Raw;
         var port = APTR.FromPointer((uint)&process->MessagePort);

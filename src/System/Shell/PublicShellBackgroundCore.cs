@@ -83,10 +83,8 @@ internal static class PublicShellBackgroundCore
             goto finish;
         }
         var memory = new CopperSharpNativeDosPlatform();
-        var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
-        var process = (Process*)task.Raw;
-        if (cli.IsNull || task.IsNull || !DosProcessCodec.IsMapped(ref memory, task) ||
-            process->CommandLineInterface.Address != cli ||
+        var task = ShellProcessLookup.FindCliOwner(ref memory, cli);
+        if (task.IsNull ||
             (ownedStreams & ~7u) != 0 || command.IsNull || length > 65535 || command.Raw > uint.MaxValue - length ||
             (length != 0 && !memory.IsMapped(command, length)))
         {
@@ -114,6 +112,7 @@ internal static class PublicShellBackgroundCore
         // V40 RUN writes its notice to the launcher's redirected output.
         // An explicit NIL: is passed on; otherwise the child gets a separate
         // console or NIL: handle instead of the caller's standard output.
+        var process = (Process*)task.Raw;
         var standardOutput = ((CommandLineInterface*)cli.Raw)->StandardOutput;
         var console = process->ConsoleTask;
         var ownsOutput = (ownedStreams & 2) != 0;

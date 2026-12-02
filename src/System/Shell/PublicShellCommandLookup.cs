@@ -19,9 +19,7 @@ internal static class PublicShellCommandLookup
     {
         result = new ShellScriptLookupResult { Kind = ShellScriptLookupKind.Malformed,
             ResolvedPath = workspace.Path };
-        var process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
-        if (cli.IsNull || process.IsNull || !DosProcessCodec.IsMapped(ref memory, process) ||
-            ((Process*)process.Raw)->CommandLineInterface.Address != cli ||
+        if (ShellProcessLookup.FindCliOwner(ref memory, cli).IsNull ||
             !DosCommandLineInterfaceCodec.IsMapped(ref memory, cli) ||
             name.IsNull || nameLength == 0 || nameLength >= uint.MaxValue ||
             name.Raw > uint.MaxValue - nameLength - 1 || !memory.IsMapped(name, nameLength + 1) ||

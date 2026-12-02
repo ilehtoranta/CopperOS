@@ -44,17 +44,13 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	{
 		if (address.IsNotNull && size != 0) global::Amiga.Exec.FreeMem(address.Raw, size);
 	}
-	public APTR CurrentRunnerProcess() => global::Amiga.Exec.FindTask(CString.FromPointer(0));
+	public APTR CurrentRunnerProcess() => ShellProcessLookup.CurrentTask();
 	public APTR CurrentVariableProcess() => CurrentRunnerProcess();
 	public void SetVariableListError(DOS.Error error) => _ = SetShellError(error);
 	private unsafe Process* CurrentProcessForCli(APTR cli)
 	{
 		var dos = CreateDos();
-		var address = CurrentRunnerProcess();
-		if (cli.IsNull || address.IsNull || !DosProcessCodec.IsMapped(ref dos, address))
-			return null;
-		var process = (Process*)address.Raw;
-		return process->CommandLineInterface.Address == cli ? process : null;
+		return (Process*)ShellProcessLookup.FindCliOwner(ref dos, cli).Raw;
 	}
 	internal unsafe uint CurrentShellNumber(APTR cli)
 	{

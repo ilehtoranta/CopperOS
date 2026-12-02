@@ -19,7 +19,7 @@ internal static class DosShellNativeChildCore
 		// Exec creates the task with cleared saved registers, including A6.
 		// FindTask uses the public Exec base and the runner owns its state.
 		var dos = new CopperSharpNativeDosPlatform();
-		var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+		var task = ShellProcessLookup.CurrentTask();
 		if (!DosProcessCodec.IsMapped(ref dos, task))
 			return unchecked((uint)ShellCommandResult.Error);
 		var cli = ((Process*)task.Raw)->CommandLineInterface.Address;

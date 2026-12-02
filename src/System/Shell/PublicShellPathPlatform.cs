@@ -34,7 +34,7 @@ public unsafe struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
     {
         process = APTR.Null; previousWindow = APTR.Null;
         if (quiet == 0) return true;
-        process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        process = ShellProcessLookup.CurrentTask();
         if (!DosProcessCodec.IsMapped(ref this, process)) return false;
         var record = (Process*)process.Raw;
         previousWindow = record->WindowPointer;
@@ -66,7 +66,7 @@ public unsafe struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
     public bool TryGetCurrentDirectory(APTR cli, APTR buffer, uint capacity, out uint length)
     {
         length = 0;
-        var process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        var process = ShellProcessLookup.CurrentTask();
         if (cli.IsNull || process.IsNull ||
             ((Process*)process.Raw)->CommandLineInterface.Address != cli ||
             buffer.IsNull || capacity == 0 || capacity > int.MaxValue || !IsMapped(buffer, capacity))
@@ -81,7 +81,7 @@ public unsafe struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
     /// <summary>Changes the current directory and the CLI's canonical name.</summary>
     public bool TryChangeCurrentDirectory(APTR cli, APTR path, uint length)
     {
-        var process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        var process = ShellProcessLookup.CurrentTask();
         if (cli.IsNull || process.IsNull ||
             ((Process*)process.Raw)->CommandLineInterface.Address != cli ||
             path.IsNull || length == 0 || length > 65_535 ||
