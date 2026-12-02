@@ -618,37 +618,26 @@ public static partial class ShellScriptEngine
             (lineLength != 0 && platform.ReadUInt8(workspace.Line, 0) ==
                 (byte)';'))
         {
-            if (!Advance(ref platform, frame, nextLine, nextOffset))
-                return WritePlatformFailure(in state, lineLength,
-                    out step);
-            return WriteStep(out step, ShellScriptStepStatus.Empty,
-                ShellInternalCommand.Unknown, state.LastResult, nextLine,
-                nextOffset, lineLength);
+            return AdvanceEmptyLine(ref platform, frame, in state,
+                nextLine, nextOffset, lineLength, out step);
         }
         if (directive == ShellScriptDirectiveKind.Invalid)
         {
-            RecordFailureAndAdvance(ref platform, frame, nextLine,
-                nextOffset, (int)ShellCommandResult.Error);
-            return WriteStep(out step, ShellScriptStepStatus.Malformed,
-                ShellInternalCommand.Unknown, (int)ShellCommandResult.Error,
-                nextLine, nextOffset, lineLength);
+            return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
+                ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
         }
         if (directive == ShellScriptDirectiveKind.Key)
         {
             var templateLength = lineLength - directiveArgument;
+            ref readonly var commandWorkspace = ref workspace._commandWorkspace;
             if (state.CurrentLine != 1 || state.ScriptKeyTemplate.IsNull ||
                 state.ScriptKeyTemplateLength != 0 || templateLength == 0 ||
                 templateLength >= 4096 ||
                 !platform.IsMapped(state.ScriptKeyTemplate, 4096) ||
-                workspace.CommandWorkspace.ErrorCodes.IsNull ||
-                workspace.CommandWorkspace.ErrorCodeCapacity < 4)
+                commandWorkspace.ErrorCodes.IsNull || commandWorkspace.ErrorCodeCapacity < 4)
             {
-                RecordFailureAndAdvance(ref platform, frame, nextLine,
-                    nextOffset, (int)ShellCommandResult.Error);
-                return WriteStep(out step, ShellScriptStepStatus.Malformed,
-                    ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error, nextLine, nextOffset,
-                    lineLength);
+                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
+                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
             }
             platform.Copy(APTR.FromPointer(workspace.Line.Raw +
                 directiveArgument), state.ScriptKeyTemplate, templateLength);
@@ -663,26 +652,20 @@ public static partial class ShellScriptEngine
                     out step);
             if (!platform.TryReadArgs(state.ScriptArguments,
                     state.ScriptArgumentLength, state.ScriptKeyTemplate,
-                    templateLength, workspace.CommandWorkspace.ErrorCodes,
-                    workspace.CommandWorkspace.ErrorCodeCapacity, out var rdArgs) ||
+                    templateLength, commandWorkspace.ErrorCodes,
+                    commandWorkspace.ErrorCodeCapacity, out var rdArgs) ||
                 rdArgs.IsNull)
             {
-                RecordFailureAndAdvance(ref platform, frame, nextLine,
-                    nextOffset, (int)ShellCommandResult.Error);
-                return WriteStep(out step, ShellScriptStepStatus.Malformed,
-                    ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error, nextLine, nextOffset,
-                    lineLength);
+                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
+                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
             }
             platform.FreeArgs(rdArgs);
             if (!ShellScriptFrameCodec.TrySetScriptKeyTemplate(ref platform,
-                    frame, state.ScriptKeyTemplate, templateLength) ||
-                !Advance(ref platform, frame, nextLine, nextOffset))
+                    frame, state.ScriptKeyTemplate, templateLength))
                 return WritePlatformFailure(in state, lineLength,
                     out step);
-            return WriteStep(out step, ShellScriptStepStatus.Empty,
-                ShellInternalCommand.Unknown, state.LastResult, nextLine,
-                nextOffset, lineLength);
+            return AdvanceEmptyLine(ref platform, frame, in state,
+                nextLine, nextOffset, lineLength, out step);
         }
         if (directive is ShellScriptDirectiveKind.Bra or
             ShellScriptDirectiveKind.Ket or ShellScriptDirectiveKind.Dollar or
@@ -695,8 +678,8 @@ public static partial class ShellScriptEngine
                 ref delimiterCursor, workspace.CommandName,
                 workspace.CommandNameCapacity, out var delimiterLength, out _);
             var endResult = ShellTextParser.NextToken(ref platform,
-                ref delimiterCursor, workspace.CommandWorkspace.Token,
-                workspace.CommandWorkspace.TokenCapacity, out _, out _);
+                ref delimiterCursor, workspace._commandWorkspace.Token,
+                workspace._commandWorkspace.TokenCapacity, out _, out _);
             if (state.ScriptKeyTemplateLength == 0 || delimiterLength != 1 ||
                 delimiterResult != (int)ShellTextTokenResult.Token ||
                 endResult != (int)ShellTextTokenResult.End ||
@@ -713,22 +696,15 @@ public static partial class ShellScriptEngine
                         directive == ShellScriptDirectiveKind.Bra ? 0u : 1u,
                         platform.ReadUInt8(workspace.CommandName, 0))))
             {
-                RecordFailureAndAdvance(ref platform, frame, nextLine,
-                    nextOffset, (int)ShellCommandResult.Error);
-                return WriteStep(out step, ShellScriptStepStatus.Malformed,
-                    ShellInternalCommand.Unknown, (int)ShellCommandResult.Error,
-                    nextLine, nextOffset, lineLength);
+                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
+                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
             }
-            if (!Advance(ref platform, frame, nextLine, nextOffset))
-                return WritePlatformFailure(in state, lineLength,
-                    out step);
-            return WriteStep(out step, ShellScriptStepStatus.Empty,
-                ShellInternalCommand.Unknown, state.LastResult, nextLine,
-                nextOffset, lineLength);
+            return AdvanceEmptyLine(ref platform, frame, in state,
+                nextLine, nextOffset, lineLength, out step);
         }
         if (directive == ShellScriptDirectiveKind.Default)
         {
-            var defaultsWorkspace = workspace.Redirection;
+            ref readonly var defaultsWorkspace = ref workspace._redirection;
             var defaultCursor = new ShellTextCursor(APTR.FromPointer(
                 workspace.Line.Raw + directiveArgument),
                 lineLength - directiveArgument);
@@ -742,12 +718,8 @@ public static partial class ShellScriptEngine
                 valueResult == (int)ShellTextTokenResult.End)
             {
                 // Workbench 3.1 accepts a bare .DEF as a no-op.
-                if (!Advance(ref platform, frame, nextLine, nextOffset))
-                    return WritePlatformFailure(in state, lineLength,
-                        out step);
-                return WriteStep(out step, ShellScriptStepStatus.Empty,
-                    ShellInternalCommand.Unknown, state.LastResult, nextLine,
-                    nextOffset, lineLength);
+                return AdvanceEmptyLine(ref platform, frame, in state,
+                    nextLine, nextOffset, lineLength, out step);
             }
             var embeddedSeparator = FindByte(ref platform, workspace.CommandName,
                 nameLength, (byte)'=');
@@ -757,11 +729,8 @@ public static partial class ShellScriptEngine
                 if (embeddedSeparator == 0 ||
                     embeddedValueLength >= defaultsWorkspace.CommandCapacity)
                 {
-                    RecordFailureAndAdvance(ref platform, frame, nextLine,
-                        nextOffset, (int)ShellCommandResult.Error);
-                    return WriteStep(out step, ShellScriptStepStatus.Malformed,
-                        ShellInternalCommand.Unknown, (int)ShellCommandResult.Error,
-                        nextLine, nextOffset, lineLength);
+                    return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
+                        ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
                 }
                 if (embeddedValueLength != 0)
                     platform.Copy(APTR.FromPointer(workspace.CommandName.Raw +
@@ -787,19 +756,11 @@ public static partial class ShellScriptEngine
                     valueResult == (int)ShellTextTokenResult.Token
                         ? valueLength : 0))
             {
-                RecordFailureAndAdvance(ref platform, frame, nextLine,
-                    nextOffset, (int)ShellCommandResult.Error);
-                return WriteStep(out step, ShellScriptStepStatus.Malformed,
-                    ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error, nextLine, nextOffset,
-                    lineLength);
+                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
+                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
             }
-            if (!Advance(ref platform, frame, nextLine, nextOffset))
-                return WritePlatformFailure(in state, lineLength,
-                    out step);
-            return WriteStep(out step, ShellScriptStepStatus.Empty,
-                ShellInternalCommand.Unknown, state.LastResult, nextLine,
-                nextOffset, lineLength);
+            return AdvanceEmptyLine(ref platform, frame, in state,
+                nextLine, nextOffset, lineLength, out step);
         }
 
         if ((state.Flags & ShellScriptFrameFlags.Skipping) != 0)
@@ -850,15 +811,11 @@ public static partial class ShellScriptEngine
 			compoundStatus !=
 				(int)ShellScriptCompoundParseStatus.Operator)
 		{
-			RecordFailureAndAdvance(ref platform, frame, nextLine,
-				nextOffset, (int)ShellCommandResult.Error);
-			return WriteStep(out step, compoundStatus ==
-					(int)ShellScriptCompoundParseStatus.Malformed
-					? ShellScriptStepStatus.CommandSyntaxError
-					: ShellScriptStepStatus.PlatformFailure,
-				ShellInternalCommand.Unknown,
-				(int)ShellCommandResult.Error, nextLine, nextOffset,
-				lineLength);
+			return FailAndAdvance(ref platform, frame,
+			    compoundStatus == (int)ShellScriptCompoundParseStatus.Malformed
+			        ? ShellScriptStepStatus.CommandSyntaxError
+			        : ShellScriptStepStatus.PlatformFailure,
+			    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
 		}
 		if (compoundStatus ==
 				(int)ShellScriptCompoundParseStatus.Operator &&
@@ -867,12 +824,8 @@ public static partial class ShellScriptEngine
 			compoundSplit.Operator !=
 				ShellScriptCompoundOperator.OutputConcatenation)
 		{
-			RecordFailureAndAdvance(ref platform, frame, nextLine,
-				nextOffset, (int)ShellCommandResult.Error);
-			return WriteStep(out step, ShellScriptStepStatus.UnsupportedOperator,
-				ShellInternalCommand.Unknown,
-				(int)ShellCommandResult.Error, nextLine, nextOffset,
-				lineLength);
+			return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.UnsupportedOperator,
+			    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
 		}
 		var hasDeferredCommand = compoundStatus ==
 			(int)ShellScriptCompoundParseStatus.Operator;
@@ -881,41 +834,32 @@ public static partial class ShellScriptEngine
 		var commandLength = compoundSplit.First.Length;
         if (state.ScriptKeyTemplateLength != 0)
         {
-            var substitution = workspace.Redirection;
-            var aliasWorkspace = workspace.AliasExpansion;
-            if (!substitution.IsEnabled || !aliasWorkspace.IsEnabled ||
+            ref readonly var substitution = ref workspace._redirection;
+            if (!substitution.IsEnabled || !workspace._aliasExpansion.IsEnabled ||
                 !ShellScriptKeyExpansion.TryExpand(ref platform,
                     commandSource, commandLength, state.ScriptArguments,
                     state.ScriptArgumentLength, state.ScriptKeyTemplate,
                     state.ScriptKeyTemplateLength,
-                    workspace.CommandWorkspace.ErrorCodes,
-                    workspace.CommandWorkspace.ErrorCodeCapacity,
+                    workspace._commandWorkspace.ErrorCodes,
+                    workspace._commandWorkspace.ErrorCodeCapacity,
                     workspace.ShellNumber,
                     substitution.Command, substitution.CommandCapacity,
                     out commandLength))
             {
-                RecordFailureAndAdvance(ref platform, frame, nextLine,
-                    nextOffset, (int)ShellCommandResult.Error);
-                return WriteStep(out step, ShellScriptStepStatus.Malformed,
-                    ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error, nextLine, nextOffset,
-                    lineLength);
+                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
+                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
             }
             commandSource = substitution.Command;
             if (commandLength == 0)
             {
-                if (!Advance(ref platform, frame, nextLine, nextOffset))
-                    return WritePlatformFailure(in state,
-                        lineLength, out step);
-                return WriteStep(out step, ShellScriptStepStatus.Empty,
-                    ShellInternalCommand.Unknown, state.LastResult, nextLine,
-                    nextOffset, lineLength);
+                return AdvanceEmptyLine(ref platform, frame, in state,
+                    nextLine, nextOffset, lineLength, out step);
             }
         }
         TrimCommandStart(ref platform, ref commandSource, ref commandLength);
-        if (workspace.AliasExpansion.IsEnabled && commandLength != 0)
+        if (workspace._aliasExpansion.IsEnabled && commandLength != 0)
         {
-            var aliasWorkspace = workspace.AliasExpansion;
+            ref readonly var aliasWorkspace = ref workspace._aliasExpansion;
             if (!platform.TryExpandScriptAlias(
                     state.Cli,
                     commandSource,
@@ -930,15 +874,8 @@ public static partial class ShellScriptEngine
                 (expanded != 0 &&
                  !platform.IsMapped(aliasWorkspace.Line, expandedLength)))
             {
-                RecordFailureAndAdvance(ref platform, frame, nextLine,
-                    nextOffset, (int)ShellCommandResult.Error);
-        return WriteStep(out step,
-                    ShellScriptStepStatus.PlatformFailure,
-                    ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error,
-                    nextLine,
-                    nextOffset,
-                    lineLength);
+                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.PlatformFailure,
+                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
             }
             if (expanded != 0)
             {
@@ -949,12 +886,8 @@ public static partial class ShellScriptEngine
             {
                 if (commandLength >= aliasWorkspace.Capacity)
                 {
-                    RecordFailureAndAdvance(ref platform, frame, nextLine,
-                        nextOffset, (int)ShellCommandResult.Error);
-                    return WriteStep(out step, ShellScriptStepStatus.Malformed,
-                        ShellInternalCommand.Unknown,
-                        (int)ShellCommandResult.Error, nextLine, nextOffset,
-                        lineLength);
+                    return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
+                        ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
                 }
                 platform.Copy(commandSource, aliasWorkspace.Line,
                     commandLength);
@@ -989,15 +922,8 @@ public static partial class ShellScriptEngine
                     commandLength, in workspace._redirection, out redirection, out commandLength);
             if (!parsedRedirection)
             {
-                RecordFailureAndAdvance(ref platform, frame, nextLine,
-                    nextOffset, (int)ShellCommandResult.Error);
-        return WriteStep(out step,
-                    ShellScriptStepStatus.CommandSyntaxError,
-                    ShellInternalCommand.Unknown,
-                    (int)ShellCommandResult.Error,
-                    nextLine,
-                    nextOffset,
-                    lineLength);
+                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.CommandSyntaxError,
+                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
             }
             commandSource = workspace._redirection.Command;
         }
@@ -1012,30 +938,15 @@ public static partial class ShellScriptEngine
             out _);
         if (tokenResult == (int)ShellTextTokenResult.End)
         {
-            if (!Advance(ref platform, frame, nextLine, nextOffset))
-                return WritePlatformFailure(in state,
-                    lineLength, out step);
-        return WriteStep(out step,
-                ShellScriptStepStatus.Empty,
-                ShellInternalCommand.Unknown,
-                state.LastResult,
-                nextLine,
-                nextOffset,
-                lineLength);
+            return AdvanceEmptyLine(ref platform, frame, in state,
+                nextLine, nextOffset, lineLength, out step);
         }
 
         if (tokenResult != (int)ShellTextTokenResult.Token ||
             commandNameLength == 0)
         {
-            RecordFailureAndAdvance(ref platform, frame, nextLine,
-                nextOffset, (int)ShellCommandResult.Error);
-        return WriteStep(out step,
-                ShellScriptStepStatus.CommandSyntaxError,
-                ShellInternalCommand.Unknown,
-                (int)ShellCommandResult.Error,
-                nextLine,
-                nextOffset,
-                lineLength);
+            return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.CommandSyntaxError,
+                ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
         }
 
         var command = ShellInternalCommandResolver.ResolveAvailable(
@@ -1048,15 +959,8 @@ public static partial class ShellScriptEngine
             !TryLookupCommand(ref platform, state.Cli, workspace.CommandName,
                 commandNameLength, in workspace._lookup, out lookup))
         {
-            RecordFailureAndAdvance(ref platform, frame, nextLine,
-                nextOffset, (int)ShellCommandResult.Error);
-            return WriteStep(out step,
-                ShellScriptStepStatus.PlatformFailure,
-                command,
-                (int)ShellCommandResult.Error,
-                nextLine,
-                nextOffset,
-                lineLength);
+            return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.PlatformFailure,
+                command, nextLine, nextOffset, lineLength, out step);
         }
         var skipping = (state.Flags & ShellScriptFrameFlags.Skipping) != 0;
         if (skipping && !AllowedWhileSkipping(command))
@@ -1079,32 +983,24 @@ public static partial class ShellScriptEngine
         var lookupDiagnosticsCaptured = missingCommand &&
             platform.TryCaptureCommandDiagnostics(state.Cli, (int)ShellCommandResult.Error,
                 out lookupDiagnostics);
-        var redirectionToOpen = redirection;
         if (missingCommand)
         {
             // V40 lookup failure does not create a stdout target. Our explicit
             // error stream still applies; *<> needs its selected stdout target.
-            redirectionToOpen.InputPath = APTR.Null;
-            redirectionToOpen.InputLength = 0;
-            if (redirectionToOpen.ErrorToOutput == 0)
+            redirection.InputPath = APTR.Null;
+            redirection.InputLength = 0;
+            if (redirection.ErrorToOutput == 0)
             {
-                redirectionToOpen.OutputPath = APTR.Null;
-                redirectionToOpen.OutputLength = 0;
+                redirection.OutputPath = APTR.Null;
+                redirection.OutputLength = 0;
             }
         }
         if (!ShellRedirectionTransaction.TryOpen(
-                ref platform, in state, state.Output, in redirectionToOpen,
+                ref platform, in state, state.Output, in redirection,
                 out var redirectionHandles))
         {
-            RecordFailureAndAdvance(ref platform, frame, nextLine,
-                nextOffset, (int)ShellCommandResult.Error);
-        return WriteStep(out step,
-                ShellScriptStepStatus.PlatformFailure,
-                command,
-                (int)ShellCommandResult.Error,
-                nextLine,
-                nextOffset,
-                lineLength);
+            return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.PlatformFailure,
+                command, nextLine, nextOffset, lineLength, out step);
         }
 
         var builtinErrorOutput = redirectionHandles.Output;
@@ -1905,6 +1801,24 @@ public static partial class ShellScriptEngine
             platform.TryPublishCommandDiagnostics(state.Cli, in diagnostics);
         ShellScriptFrameCodec.TryRecordResult(ref platform, frame, result);
         ShellScriptFrameCodec.TryAdvance(ref platform, frame, line, offset);
+    }
+
+    private static ShellScriptStepStatus AdvanceEmptyLine<TPlatform>(ref TPlatform platform,
+        APTR frame, in ShellScriptFrameState state, uint line, uint offset,
+        uint lineLength, out ShellScriptStepResult step)
+        where TPlatform : struct, IShellPlatform, IShellScriptPlatform =>
+        Advance(ref platform, frame, line, offset)
+            ? WriteStep(out step, ShellScriptStepStatus.Empty, ShellInternalCommand.Unknown,
+                state.LastResult, line, offset, lineLength)
+            : WritePlatformFailure(in state, lineLength, out step);
+
+    private static ShellScriptStepStatus FailAndAdvance<TPlatform>(ref TPlatform platform,
+        APTR frame, ShellScriptStepStatus status, ShellInternalCommand command,
+        uint line, uint offset, uint lineLength, out ShellScriptStepResult step)
+        where TPlatform : struct, IShellPlatform, IShellScriptPlatform
+    {
+        RecordFailureAndAdvance(ref platform, frame, line, offset, (int)ShellCommandResult.Error);
+        return WriteStep(out step, status, command, (int)ShellCommandResult.Error, line, offset, lineLength);
     }
 
     private static ShellScriptStepStatus WritePlatformFailure(

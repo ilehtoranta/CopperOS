@@ -17,5 +17,5 @@ public struct ShellScriptAliasWorkspace
 	public APTR Line { get; set; }
 	public uint Capacity { get; set; }
 
-    public bool IsEnabled => !Line.IsNull && Capacity >= 2;
+    public readonly bool IsEnabled => !Line.IsNull && Capacity >= 2;
 }
