@@ -52,6 +52,10 @@ public static class PublicFileNativeProbe
     [M68kEntryPoint]
     public static int RunnerMain() => RunCommandReader(requireUnbound: true) ? 0 : 20;
 
+    [M68kEntryPoint]
+    [M68kExport("copperos.shell.public-frame-probe")]
+    public static int FrameMain() => RunFrame() ? 0 : 20;
+
     private static bool RunWhy()
     {
         var platform = new DosShellNativePlatform(APTR.Null);
@@ -834,6 +838,14 @@ public static class PublicFileNativeProbe
                 0, 0, 0, 0, APTR.Null, 0, APTR.Null, 0) &&
                 PublicShellFileServices.GetError(dos) == 0 && ok;
             ok = platform.TryDefineScriptLabel(cli, Text("MARK"), 4) && ok;
+            ok = platform.TryRequestShellControl(cli, ShellControlAction.EndIf, 0) && ok;
+            var minimum = Text("-2147483648");
+            ok = !platform.TryEvaluateIf(cli, (uint)ShellIfCondition.Value,
+                0, 0, 0, 1, minimum, 0, minimum, 11) && ok;
+            ok = platform.TryEvaluateIf(cli, (uint)ShellIfCondition.Value,
+                0, 0, 0, 1, minimum, 11, minimum, 11) &&
+                ShellScriptFrameCodec.TryRead(ref platform, frame, out var valueState) &&
+                (valueState.Flags & ShellScriptFrameFlags.ConditionFalse) == 0 && ok;
             ok = platform.TryRequestShellControl(cli, ShellControlAction.EndIf, 0) && ok;
             ok = CheckExists(ref platform, dos, task, cli, frame,
                 Text("SYS:S/Startup-Sequence"), 22, true) && ok;

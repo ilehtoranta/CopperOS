@@ -347,19 +347,16 @@ public struct DosShellPlatform<TDosPlatform> : IShellPlatform,
 		if (condition == (uint)ShellIfCondition.PreviousResult &&
 			(left.IsNotNull || right.IsNotNull || numeric != 0))
 			return false;
-		if (condition is (uint)ShellIfCondition.Equal or
-			(uint)ShellIfCondition.Greater or
-			(uint)ShellIfCondition.GreaterEqual)
-		{
-			if (!ValidText(left, leftLength) || !ValidText(right, rightLength))
-				return false;
-		}
-		else if (condition == (uint)ShellIfCondition.Exists)
+		if (condition == (uint)ShellIfCondition.Exists)
 		{
 			if (!ValidText(left, leftLength) || right.IsNotNull ||
 				numeric != 0)
 				return false;
 		}
+		else if (condition != (uint)ShellIfCondition.PreviousResult &&
+			(condition != (uint)ShellIfCondition.Value || numeric != 0) &&
+			(!ValidText(left, leftLength) || !ValidText(right, rightLength)))
+			return false;
 
 		var matched = false;
 		if (condition == (uint)ShellIfCondition.PreviousResult)
@@ -390,10 +387,11 @@ public struct DosShellPlatform<TDosPlatform> : IShellPlatform,
 		}
 		else
 		{
-			var comparison = CompareText(left, leftLength, right, rightLength);
-			if (numeric != 0 && !TryCompareNumbers(left, leftLength, right,
-				rightLength, out comparison))
-				return false;
+			int comparison;
+			if (numeric == 0)
+				comparison = CompareText(left, leftLength, right, rightLength);
+			else if (!ShellNumberParser.TryCompareSigned(ref Dos, left, leftLength, right,
+				rightLength, out comparison)) return false;
 			matched = condition == (uint)ShellIfCondition.Equal
 				? comparison == 0
 				: condition == (uint)ShellIfCondition.Greater
@@ -1902,52 +1900,6 @@ public struct DosShellPlatform<TDosPlatform> : IShellPlatform,
 			if (a != b) return a < b ? -1 : 1;
 		}
 		return leftLength == rightLength ? 0 : leftLength < rightLength ? -1 : 1;
-	}
-
-	private bool TryCompareNumbers(APTR left, uint leftLength, APTR right,
-		uint rightLength, out int comparison)
-	{
-		comparison = 0;
-		if (!TryReadNumber(left, leftLength, out var leftValue) ||
-			!TryReadNumber(right, rightLength, out var rightValue))
-			return false;
-		comparison = leftValue == rightValue ? 0 : leftValue < rightValue ? -1 : 1;
-		return true;
-	}
-
-	private bool TryReadNumber(APTR address, uint length, out int value)
-	{
-		value = 0;
-		if (!ValidText(address, length)) return false;
-		var index = 0u;
-		var negative = false;
-		var first = ReadUInt8(address);
-		if (first is (byte)'+' or (byte)'-')
-		{
-			negative = first == (byte)'-';
-			if (++index == length) return false;
-		}
-		var magnitude = 0u;
-		for (; index < length; index++)
-		{
-			var digit = ReadUInt8(address, unchecked((int)index));
-			if (digit < (byte)'0' || digit > (byte)'9') return false;
-			digit = unchecked((byte)(digit - (byte)'0'));
-			if (magnitude > (uint.MaxValue - digit) / 10u) return false;
-			magnitude = magnitude * 10u + digit;
-		}
-		if (negative)
-		{
-			if (magnitude > 0x8000_0000u) return false;
-			value = magnitude == 0x8000_0000u ? int.MinValue :
-				-unchecked((int)magnitude);
-		}
-		else
-		{
-			if (magnitude > 0x7FFF_FFFFu) return false;
-			value = unchecked((int)magnitude);
-		}
-		return true;
 	}
 
 	private static byte Fold(byte value) => value is >= (byte)'a' and <=
