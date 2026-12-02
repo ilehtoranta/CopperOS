@@ -119,6 +119,34 @@ public sealed class ShellRedirectionTests
             in overlapping, out _, out _));
     }
 
+    [Theory]
+    [InlineData("Echo ok ; >literal", 0u, false, "Echo ok ; >")]
+    [InlineData("Run >NIL: C:Child >child-output", 3u, true, "Run  C:Chil")]
+    public void Parser_copies_only_the_available_prefix_of_a_truncated_literal_remainder(
+        string sourceText, uint argumentOffset, bool leadingOnly, string prefix)
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        APTR source = platform.Store.PutAt(16, sourceText);
+        var workspace = CreateWorkspace();
+        workspace.CommandCapacity = (uint)prefix.Length;
+        var guardAddress = (int)(workspace.Command.Raw + workspace.CommandCapacity);
+        platform.Store.Memory[guardAddress] = 0xcc;
+
+        ShellRedirectionSpec spec;
+        uint length;
+        var parsed = leadingOnly
+            ? ShellRedirectionParser.ParseRunLeading(ref platform, source, (uint)sourceText.Length,
+                argumentOffset, in workspace, out spec, out length)
+            : ShellRedirectionParser.Parse(ref platform, source, (uint)sourceText.Length,
+                in workspace, out spec, out length);
+
+        Assert.False(parsed);
+        Assert.True(spec.IsEmpty);
+        Assert.Equal(0u, length);
+        Assert.Equal(prefix, platform.Store.ReadText(workspace.Command, (uint)prefix.Length));
+        Assert.Equal((byte)0xcc, platform.Store.Memory[guardAddress]);
+    }
+
     [Fact]
     public void Transaction_rolls_back_already_opened_streams_on_failure()
     {
