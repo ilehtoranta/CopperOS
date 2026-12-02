@@ -27,6 +27,24 @@ internal static class PublicShellBackgroundCore
         public uint DirectoryOffset;
     }
 
+    internal struct ChildLaunch
+    {
+        public APTR Cli;
+        public APTR Task;
+        public APTR Entry;
+        public BPTR Input;
+        public BPTR Output;
+        public bool CloseStreams;
+        public uint Stack;
+        public APTR DefaultName;
+        public uint Worker;
+        public uint Option;
+        public uint OptionData;
+        public APTR Continuation;
+        public BPTR CurrentDirectory;
+        public APTR DirectoryName;
+    }
+
     [StructLayout(LayoutKind.Sequential, Pack = 2)]
     private struct ProcessTags
     {
@@ -172,43 +190,25 @@ internal static class PublicShellBackgroundCore
         startup->Bytes = bytes;
         startup->Leases = leases;
         if (length != 0) global::Amiga.Exec.CopyMem(command, APTR.FromPointer(message.Raw + HeaderBytes), length);
-        if (!PublicShellImageLease.Prepare(ref memory, dos, task, entry, out var image))
-        {
-            failure = (DOS.Error)PublicShellFileServices.GetError(dos);
-            goto releaseLeases;
-        }
-        var owner = APTR.Null;
-        var reservation = APTR.Null;
-        var ownerFailure = DOS.Error.None;
-        var shell = new DosShellNativePlatform(APTR.Null);
-        if (continuation.IsNotNull &&
-            !PublicShellContinuationCore.Prepare(ref shell, cli, continuation, out owner, out reservation, out ownerFailure))
-        {
-            failure = ownerFailure;
-            goto releaseImage;
-        }
-        var childDirectory = BPTR.Null;
-        if (hasDirectory)
-        {
-            childDirectory = PublicShellPathVectors.DupLock(dos, currentDirectory);
-            if (childDirectory.IsNull || PublicShellPathVectors.NameFromLock(dos, childDirectory,
-                    APTR.FromPointer(message.Raw + directoryOffset), (int)DirectoryBytes) == 0)
-            {
-                failure = (DOS.Error)PublicShellFileServices.GetError(dos);
-                if (childDirectory.IsNotNull) PublicShellPathVectors.UnLock(dos, childDirectory);
-                goto releaseContinuation;
-            }
-        }
+        ChildLaunch launch;
+        launch.Cli = cli;
+        launch.Task = task;
+        launch.Entry = entry;
+        launch.Input = launchInput;
+        launch.Output = launchOutput;
+        launch.CloseStreams = false;
+        launch.Stack = stackPresent != 0 && stack > StackBytes ? stack : StackBytes;
+        launch.DefaultName = Text("CopperOS background Shell");
+        launch.Worker = PublicShellWorkerStartup.Background;
+        launch.Option = priorityPresent != 0 ? (uint)DosNewProcessTag.Priority : (uint)UtilityTag.Ignore;
+        launch.OptionData = unchecked((uint)priority);
+        launch.Continuation = continuation;
+        launch.CurrentDirectory = currentDirectory;
+        launch.DirectoryName = hasDirectory ? APTR.FromPointer(message.Raw + directoryOffset) : APTR.Null;
+        var child = CreateChild(dos, in launch, out var owner, out failure);
+        if (child.IsNull) goto releaseLeases;
         startup->Owner = owner;
         startup->DirectoryOffset = hasDirectory ? directoryOffset : 0;
-        var child = CreateChild(dos, entry, image, launchInput, launchOutput,
-            closeStreams: false, stackPresent != 0 && stack > StackBytes ? stack : StackBytes,
-            owner.IsNull ? Text("CopperOS background Shell") : PublicShellContinuationCore.TaskName(owner),
-            PublicShellWorkerStartup.Background,
-            priorityPresent != 0 ? (uint)DosNewProcessTag.Priority : (uint)UtilityTag.Ignore,
-            unchecked((uint)priority), childDirectory, out failure);
-        if (child.IsNull) goto releaseContinuation;
-        if (owner.IsNotNull) PublicShellTaskIdentity.Attach(child, reservation);
         var childProcess = (Process*)child.Raw;
         var childCli = childProcess->CommandLineInterface.Address;
         if (childCli.IsNotNull)
@@ -230,10 +230,6 @@ internal static class PublicShellBackgroundCore
         global::Amiga.Exec.CloseLibrary(dos);
         return true;
 
-    releaseContinuation:
-        if (owner.IsNotNull) _ = PublicShellContinuationCore.AbortLaunch(ref shell, cli, owner, reservation);
-    releaseImage:
-        PublicShellImageLease.Abort(dos, image);
     releaseLeases:
         PublicShellStreamLeaseCore.Abort(dos, in leases, created, retained);
     closePrivateStreams:
@@ -246,28 +242,85 @@ internal static class PublicShellBackgroundCore
         return false;
     }
 
-    internal static APTR CreateChild(APTR dos, APTR entry, BPTR image, BPTR input,
-        BPTR output, bool closeStreams, uint stack, APTR name, uint worker,
-        uint option, uint optionData, BPTR directory, out DOS.Error failure)
+    // Both workers wait for their startup messages. The parent can finish
+    // writing the message after CreateNewProc has taken ownership of the image.
+    internal static APTR CreateChild(APTR dos, in ChildLaunch launch, out APTR owner,
+        out DOS.Error failure)
+    {
+        owner = APTR.Null;
+        var memory = new CopperSharpNativeDosPlatform();
+        if (!PublicShellImageLease.Prepare(ref memory, dos, launch.Task, launch.Entry, out var image))
+        {
+            failure = (DOS.Error)PublicShellFileServices.GetError(dos);
+            return APTR.Null;
+        }
+
+        var shell = new DosShellNativePlatform(APTR.Null);
+        var reservation = APTR.Null;
+        if (launch.Continuation.IsNotNull &&
+            !PublicShellContinuationCore.Prepare(ref shell, launch.Cli, launch.Continuation,
+                out owner, out reservation, out failure))
+            goto releaseImage;
+
+        var directory = BPTR.Null;
+        if (launch.Continuation.IsNotNull && launch.CurrentDirectory.IsNotNull)
+        {
+            directory = PublicShellPathVectors.DupLock(dos, launch.CurrentDirectory);
+            if (directory.IsNull || PublicShellPathVectors.NameFromLock(dos, directory,
+                    launch.DirectoryName, (int)DirectoryBytes) == 0)
+            {
+                failure = (DOS.Error)PublicShellFileServices.GetError(dos);
+                if (directory.IsNotNull) PublicShellPathVectors.UnLock(dos, directory);
+                goto releaseContinuation;
+            }
+        }
+
+        var name = owner.IsNull ? launch.DefaultName : PublicShellContinuationCore.TaskName(owner);
+        var child = CreateProcess(dos, in launch, image, name, directory, out failure);
+        if (child.IsNull) goto releaseContinuation;
+        if (owner.IsNotNull) PublicShellTaskIdentity.Attach(child, reservation);
+        return child;
+
+    releaseContinuation:
+        if (owner.IsNotNull) _ = PublicShellContinuationCore.AbortLaunch(ref shell, launch.Cli, owner, reservation);
+    releaseImage:
+        PublicShellImageLease.Abort(dos, image);
+        owner = APTR.Null;
+        return APTR.Null;
+    }
+
+    private static APTR CreateProcess(APTR dos, in ChildLaunch launch, BPTR image,
+        APTR name, BPTR directory, out DOS.Error failure)
     {
         ProcessTags tags;
         var hasImage = image.IsNotNull;
-        var hasInput = input.IsNotNull;
-        var hasOutput = output.IsNotNull;
-        var close = closeStreams ? 1u : 0u;
-        tags.Entry = hasImage ? TagItem.Create((uint)DosNewProcessTag.SegmentList, image.Raw) :
-            TagItem.Create((uint)DosNewProcessTag.Entry, entry.Raw);
-        tags.Cli = TagItem.Create((uint)DosNewProcessTag.Cli, 1);
-        tags.Input = TagItem.Create(hasInput ? (uint)DosNewProcessTag.Input : (uint)UtilityTag.Ignore, input.Raw);
-        tags.CloseInput = TagItem.Create(hasInput ? (uint)DosNewProcessTag.CloseInput : (uint)UtilityTag.Ignore, close);
-        tags.Output = TagItem.Create(hasOutput ? (uint)DosNewProcessTag.Output : (uint)UtilityTag.Ignore, output.Raw);
-        tags.CloseOutput = TagItem.Create(hasOutput ? (uint)DosNewProcessTag.CloseOutput : (uint)UtilityTag.Ignore, close);
-        tags.Stack = TagItem.Create((uint)DosNewProcessTag.StackSize, stack);
-        tags.Name = TagItem.Create((uint)DosNewProcessTag.Name, name.Raw);
-        tags.FreeSegmentList = TagItem.Create(hasImage ? (uint)DosNewProcessTag.FreeSegmentList : (uint)UtilityTag.Ignore, 1);
-        tags.ExitData = TagItem.Create(hasImage ? (uint)DosNewProcessTag.ExitData : (uint)UtilityTag.Ignore, worker);
-        tags.Option = TagItem.Create(option, optionData);
-        tags.End = default;
+        var hasInput = launch.Input.IsNotNull;
+        var hasOutput = launch.Output.IsNotNull;
+        var close = launch.CloseStreams ? 1u : 0u;
+        tags.Entry.Tag = (uint)(hasImage ? DosNewProcessTag.SegmentList : DosNewProcessTag.Entry);
+        tags.Entry.Data = hasImage ? image.Raw : launch.Entry.Raw;
+        tags.Cli.Tag = (uint)DosNewProcessTag.Cli;
+        tags.Cli.Data = 1;
+        tags.Input.Tag = hasInput ? (uint)DosNewProcessTag.Input : (uint)UtilityTag.Ignore;
+        tags.Input.Data = launch.Input.Raw;
+        tags.CloseInput.Tag = hasInput ? (uint)DosNewProcessTag.CloseInput : (uint)UtilityTag.Ignore;
+        tags.CloseInput.Data = close;
+        tags.Output.Tag = hasOutput ? (uint)DosNewProcessTag.Output : (uint)UtilityTag.Ignore;
+        tags.Output.Data = launch.Output.Raw;
+        tags.CloseOutput.Tag = hasOutput ? (uint)DosNewProcessTag.CloseOutput : (uint)UtilityTag.Ignore;
+        tags.CloseOutput.Data = close;
+        tags.Stack.Tag = (uint)DosNewProcessTag.StackSize;
+        tags.Stack.Data = launch.Stack;
+        tags.Name.Tag = (uint)DosNewProcessTag.Name;
+        tags.Name.Data = name.Raw;
+        tags.FreeSegmentList.Tag = hasImage ? (uint)DosNewProcessTag.FreeSegmentList : (uint)UtilityTag.Ignore;
+        tags.FreeSegmentList.Data = 1;
+        tags.ExitData.Tag = hasImage ? (uint)DosNewProcessTag.ExitData : (uint)UtilityTag.Ignore;
+        tags.ExitData.Data = launch.Worker;
+        tags.Option.Tag = launch.Option;
+        tags.Option.Data = launch.OptionData;
+        tags.End.Tag = (uint)UtilityTag.Done;
+        tags.End.Data = 0;
 
         // DOS duplicates the selected directory. The temporary lock stays ours
         // through every CreateNewProc failure point.

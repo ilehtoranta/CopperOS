@@ -95,54 +95,34 @@ internal static class PublicShellNewProcessCore
         // A missing startup file leaves the new Shell interactive, as with
         // the conventional optional S:Shell-Startup file.
         var startup = PublicShellFileServices.OpenInput(dos, startupName, actualFromLength);
-        if (!PublicShellImageLease.Prepare(ref memory, dos, task, entry, out var image))
-        {
-            failure = (DOS.Error)PublicShellFileServices.GetError(dos);
-            goto closeStreams;
-        }
-        var owner = APTR.Null;
-        var reservation = APTR.Null;
-        var ownerFailure = DOS.Error.None;
-        var shell = new DosShellNativePlatform(APTR.Null);
-        if (continuation.IsNotNull &&
-            !PublicShellContinuationCore.Prepare(ref shell, cli, continuation, out owner, out reservation, out ownerFailure))
-        {
-            failure = ownerFailure;
-            goto releaseImage;
-        }
-        var childDirectory = BPTR.Null;
-        if (continuation.IsNotNull && currentDirectory.IsNotNull)
-        {
-            childDirectory = PublicShellPathVectors.DupLock(dos, currentDirectory);
-            if (childDirectory.IsNull || PublicShellPathVectors.NameFromLock(dos, childDirectory, directory, 256) == 0)
-            {
-                failure = (DOS.Error)PublicShellFileServices.GetError(dos);
-                if (childDirectory.IsNotNull) PublicShellPathVectors.UnLock(dos, childDirectory);
-                goto releaseContinuation;
-            }
-        }
+        PublicShellBackgroundCore.ChildLaunch launch;
+        launch.Cli = cli;
+        launch.Task = task;
+        launch.Entry = entry;
+        launch.Input = input;
+        launch.Output = output;
+        launch.CloseStreams = true;
+        launch.Stack = defaultStack > ShellStack ? unchecked((uint)defaultStack) : ShellStack;
+        launch.DefaultName = Text("CopperOS child Shell");
+        launch.Worker = PublicShellWorkerStartup.NewShell;
+        launch.Option = (uint)DosNewProcessTag.ConsoleTask;
+        launch.OptionData = handler.Raw;
+        launch.Continuation = continuation;
+        launch.CurrentDirectory = currentDirectory;
+        launch.DirectoryName = directory;
+        var child = PublicShellBackgroundCore.CreateChild(dos, in launch, out var owner, out failure);
+        if (child.IsNull) goto closeStreams;
         packet->Message.Length = (ushort)MessageBytes;
         packet->Input = input;
         packet->Output = output;
         packet->Startup = startup;
         packet->Stack = defaultStack;
         packet->Owner = owner;
-        var child = PublicShellBackgroundCore.CreateChild(dos, entry, image, input, output,
-            closeStreams: true, defaultStack > ShellStack ? unchecked((uint)defaultStack) : ShellStack,
-            owner.IsNull ? Text("CopperOS child Shell") : PublicShellContinuationCore.TaskName(owner),
-            PublicShellWorkerStartup.NewShell, (uint)DosNewProcessTag.ConsoleTask, handler.Raw,
-            childDirectory, out failure);
-        if (child.IsNull) goto releaseContinuation;
-        if (owner.IsNotNull) PublicShellTaskIdentity.Attach(child, reservation);
         global::Amiga.Exec.PutMsg(APTR.FromPointer((uint)&((Process*)child.Raw)->MessagePort), message);
         PublicShellFileServices.SetError(dos, DOS.Error.None);
         global::Amiga.Exec.CloseLibrary(dos);
         return true;
 
-    releaseContinuation:
-        if (owner.IsNotNull) _ = PublicShellContinuationCore.AbortLaunch(ref shell, cli, owner, reservation);
-    releaseImage:
-        PublicShellImageLease.Abort(dos, image);
     closeStreams:
         if (startup.IsNotNull) _ = PublicShellFileServices.Close(dos, startup);
         _ = PublicShellFileServices.Close(dos, output);
