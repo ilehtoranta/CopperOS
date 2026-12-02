@@ -714,38 +714,20 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var runner = APTR.Null;
 		var fixedWorkspace = APTR.Null;
 		if (frame.IsNotNull) ShellRunnerArena.TryAllocate(ref this, true, out runner, out fixedWorkspace);
-        var line = fixedWorkspace;
-        var commandName = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Name);
-        var token = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Token);
-        var first = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.First);
-        var second = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Second);
-        var third = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Third);
-        var fourth = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Fourth);
 		// An unknown first line can declare .KEY. Named file scripts use the pre-scan.
-        var errorCodes = scriptSourcePathLength == 0 ? dos.AllocateGuest(ScriptErrorCodeCapacity) : APTR.Null;
-		var redirectionCommand = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Redirection);
-		var redirectionInput = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Input);
-		var redirectionOutput = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Output);
-		var redirectionError = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Error);
-		var aliasLine = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Alias);
-		var lookupPath = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Lookup);
-		var keyTemplate = scriptSourcePathLength == 0
-            ? dos.AllocateGuest(ScriptLineCapacity) : APTR.Null;
-		var temporaryPath = WorkspacePart(fixedWorkspace, ShellScriptWorkspaceLayout.Temporary);
+		var errorCodes = scriptSourcePathLength == 0 ? dos.AllocateGuest(ScriptErrorCodeCapacity) : APTR.Null;
+		var keyTemplate = scriptSourcePathLength == 0 ? dos.AllocateGuest(ScriptLineCapacity) : APTR.Null;
 		// Noninteractive readers allocate their backtick buffer only when expansion begins.
 		var promptTemplate = interactiveReader ? dos.AllocateGuest(ScriptPromptCapacity) : APTR.Null;
 		var runnerValue = new ShellScriptRunnerRecord
 		{
-			Cli = cli, Frame = frame, Input = readerInput, Line = line,
+			Cli = cli,
+			Frame = frame,
+			Input = readerInput,
 			InputOwned = inputOwned,
-			CommandName = commandName, Token = token, First = first,
-			Second = second, Third = third, Fourth = fourth,
-			ErrorCodes = errorCodes, ErrorCodeBytes = errorCodes.IsNull ? 0 : ScriptErrorCodeCapacity, RedirectionCommand = redirectionCommand,
-			RedirectionInput = redirectionInput,
-			RedirectionOutput = redirectionOutput,
-			RedirectionError = redirectionError, AliasLine = aliasLine,
-			LookupPath = lookupPath, ScriptKeyTemplate = keyTemplate,
-			ScriptTemporaryPath = temporaryPath,
+			ErrorCodes = errorCodes,
+			ErrorCodeBytes = errorCodes.IsNull ? 0 : ScriptErrorCodeCapacity,
+			ScriptKeyTemplate = keyTemplate,
 			PromptTemplate = promptTemplate,
 			ScriptSourcePath = ownedSourcePath,
 			ScriptSourcePathLength = scriptSourcePathLength,
@@ -753,18 +735,19 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			ScriptArgumentLength = scriptArgumentLength,
 			State = ShellScriptRunnerState.Running,
 		};
-        if (runner.IsNull || !ValidScriptRunnerBuffers(ref dos, in runnerValue, interactiveReader) ||
-            !ShellScriptRunnerCodec.Initialize(ref dos, runner, in runnerValue))
-        {
-			if (runner.IsNotNull)
-			{
-				ClearPackedWorkspace(ref runnerValue);
-				ShellRunnerArena.Free(ref this, runner, true);
-			}
-            CleanupUnpublishedScript(ref dos, ref runnerValue);
+		// The arena validates the entire packed workspace before returning it.
+		// Only the separately allocated frame, key and required prompt need
+		// additional startup checks before publishing the typed runner record.
+		if (runner.IsNull || !dos.IsMapped(frame, ShellScriptFrameCodec.Size) ||
+			(keyTemplate.IsNotNull && !dos.IsMapped(keyTemplate, ScriptLineCapacity)) ||
+			(interactiveReader && promptTemplate.IsNull) ||
+			!InitializePackedRunner(ref dos, runner, fixedWorkspace, ref runnerValue))
+		{
+			ShellRunnerArena.Free(ref this, runner, true);
+			ReleaseUnpublishedAllocations(ref dos, in runnerValue);
 			_ = SetShellError(DOS.Error.NoFreeStore);
-            return ShellScriptExecutionStatus.Failed;
-        }
+			return ShellScriptExecutionStatus.Failed;
+		}
 		if (!ShellRunnerBinding.TryPublish(ref this, cli, frame, runner, out var bindingFailure))
 		{
 			ReleaseUnpublishedRunner(runner);
@@ -1083,114 +1066,39 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		workspace._shellNumber = CurrentShellNumber(stored.Cli);
 	}
 
-	private bool ValidScriptRunnerBuffers(ref CopperSharpNativeDosPlatform dos,
-		in ShellScriptRunnerRecord value, bool promptRequired) => value.Frame.IsNotNull &&
-		dos.IsMapped(value.Frame, ShellScriptFrameCodec.Size) &&
-		value.Line.IsNotNull && dos.IsMapped(value.Line, ScriptLineCapacity) &&
-		value.CommandName.IsNotNull && dos.IsMapped(value.CommandName,
-			ScriptCommandNameCapacity) && value.Token.IsNotNull &&
-		dos.IsMapped(value.Token, ScriptTokenCapacity) && value.First.IsNotNull &&
-		dos.IsMapped(value.First, ScriptSmallCapacity) && value.Second.IsNotNull &&
-		dos.IsMapped(value.Second, ScriptSmallCapacity) && value.Third.IsNotNull &&
-		dos.IsMapped(value.Third, ScriptSmallCapacity) && value.Fourth.IsNotNull &&
-		dos.IsMapped(value.Fourth, ScriptSmallCapacity) &&
-		(value.ErrorCodes.IsNull ? value.ErrorCodeBytes == 0 : dos.IsMapped(value.ErrorCodes,
-			ScriptErrorCodeCapacity)) && value.RedirectionCommand.IsNotNull &&
-		dos.IsMapped(value.RedirectionCommand, ScriptLineCapacity) &&
-		value.RedirectionInput.IsNotNull && dos.IsMapped(value.RedirectionInput,
-			ScriptSmallCapacity) && value.RedirectionOutput.IsNotNull &&
-		dos.IsMapped(value.RedirectionOutput, ScriptSmallCapacity) &&
-		value.RedirectionError.IsNotNull && dos.IsMapped(value.RedirectionError,
-			ScriptSmallCapacity) && value.AliasLine.IsNotNull &&
-		dos.IsMapped(value.AliasLine, ScriptLineCapacity) &&
-		value.LookupPath.IsNotNull && dos.IsMapped(value.LookupPath,
-			ScriptSmallCapacity) && (value.ScriptKeyTemplate.IsNull ? value.ScriptKeyTemplateLength == 0 :
-			dos.IsMapped(value.ScriptKeyTemplate, ScriptLineCapacity)) &&
-		value.ScriptTemporaryPath.IsNotNull && dos.IsMapped(value.ScriptTemporaryPath,
-			ScriptSmallCapacity) &&
-		(value.PromptTemplate.IsNull ? !promptRequired :
-			dos.IsMapped(value.PromptTemplate, ScriptPromptCapacity)) &&
-		(value.ScriptSourcePathLength == 0
-			? value.ScriptSourcePath.IsNull
-			: value.ScriptSourcePath.IsNotNull &&
-				value.ScriptSourcePathLength <= 65_535 &&
-				dos.IsMapped(value.ScriptSourcePath,
-					value.ScriptSourcePathLength + 1) &&
-				dos.ReadUInt8(value.ScriptSourcePath,
-					unchecked((int)value.ScriptSourcePathLength)) == 0) &&
-		(value.ScriptArgumentLength == 0
-			? value.ScriptArguments.IsNull
-			: value.ScriptArguments.IsNotNull &&
-				value.ScriptArgumentLength <= 65_535 &&
-				dos.IsMapped(value.ScriptArguments,
-					value.ScriptArgumentLength));
-
-    private static APTR WorkspacePart(APTR workspace, uint offset) =>
-        workspace.IsNull ? APTR.Null : APTR.FromPointer(workspace.Raw + offset);
-
-	private static void ClearPackedWorkspace(ref ShellScriptRunnerRecord value)
+	private static bool InitializePackedRunner(ref CopperSharpNativeDosPlatform dos,
+		APTR runner, APTR workspace, ref ShellScriptRunnerRecord value)
 	{
-		value.Line = APTR.Null; value.CommandName = APTR.Null; value.Token = APTR.Null;
-		value.First = APTR.Null; value.Second = APTR.Null; value.Third = APTR.Null; value.Fourth = APTR.Null;
-		value.RedirectionCommand = APTR.Null; value.RedirectionInput = APTR.Null;
-		value.RedirectionOutput = APTR.Null; value.RedirectionError = APTR.Null;
-		value.AliasLine = APTR.Null; value.LookupPath = APTR.Null; value.ScriptTemporaryPath = APTR.Null;
+		var address = workspace.Raw;
+		value.Line = workspace;
+		value.CommandName = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Name);
+		value.Token = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Token);
+		value.First = APTR.FromPointer(address + ShellScriptWorkspaceLayout.First);
+		value.Second = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Second);
+		value.Third = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Third);
+		value.Fourth = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Fourth);
+		value.RedirectionCommand = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Redirection);
+		value.RedirectionInput = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Input);
+		value.RedirectionOutput = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Output);
+		value.RedirectionError = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Error);
+		value.AliasLine = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Alias);
+		value.LookupPath = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Lookup);
+		value.ScriptTemporaryPath = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Temporary);
+		return ShellScriptRunnerCodec.Initialize(ref dos, runner, in value);
 	}
 
-	private void CleanupUnpublishedScript(ref CopperSharpNativeDosPlatform dos,
-		ref ShellScriptRunnerRecord value)
+	private void ReleaseUnpublishedAllocations(ref CopperSharpNativeDosPlatform dos,
+		in ShellScriptRunnerRecord value)
 	{
+		// Workspace slices belong to the arena. Only release the resources
+		// allocated independently of it on this pre-publication path.
 		ReleaseScriptGuest(ref dos, value.Frame, ShellScriptFrameCodec.Size);
-		value.Frame = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.Line, ScriptLineCapacity);
-		value.Line = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.CommandName,
-			ScriptCommandNameCapacity);
-		value.CommandName = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.Token, ScriptTokenCapacity);
-		value.Token = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.First, ScriptSmallCapacity); value.First = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.Second, ScriptSmallCapacity); value.Second = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.Third, ScriptSmallCapacity); value.Third = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.Fourth, ScriptSmallCapacity); value.Fourth = APTR.Null;
 		ReleaseScriptGuest(ref dos, value.ErrorCodes, ScriptErrorCodeCapacity);
-		value.ErrorCodes = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.RedirectionCommand, ScriptLineCapacity);
-		value.RedirectionCommand = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.RedirectionInput, ScriptSmallCapacity);
-		value.RedirectionInput = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.RedirectionOutput, ScriptSmallCapacity);
-		value.RedirectionOutput = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.RedirectionError, ScriptSmallCapacity);
-		value.RedirectionError = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.AliasLine, ScriptLineCapacity); value.AliasLine = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.LookupPath, ScriptSmallCapacity);
-		value.LookupPath = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.ScriptKeyTemplate,
-			ScriptLineCapacity);
-		value.ScriptKeyTemplate = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.PromptTemplate,
-			ScriptPromptCapacity);
-		value.PromptTemplate = APTR.Null;
-		ReleaseScriptGuest(ref dos, value.ScriptTemporaryPath,
-			ScriptSmallCapacity);
-		value.ScriptTemporaryPath = APTR.Null;
-		value.ScriptTemporaryPathLength = 0;
-		ReleaseScriptGuest(ref dos, value.ScriptSourcePath,
-			value.ScriptSourcePathLength == 0 ? 0 :
-				value.ScriptSourcePathLength + 1);
-		value.ScriptSourcePath = APTR.Null;
-		value.ScriptSourcePathLength = 0;
-		ReleaseScriptGuest(ref dos, value.ScriptArguments,
-			value.ScriptArgumentLength);
-		value.ScriptArguments = APTR.Null;
-		value.ScriptArgumentLength = 0;
-		value.ScriptKeyTemplateLength = 0;
-		if (value.InputOwned != 0 && value.Input.IsNotNull)
-		{
-			ReleaseOwnedReader(value.Input, value.InputOwned);
-			value.Input = BPTR.Null;
-		}
+		ReleaseScriptGuest(ref dos, value.ScriptKeyTemplate, ScriptLineCapacity);
+		ReleaseScriptGuest(ref dos, value.PromptTemplate, ScriptPromptCapacity);
+		ReleaseScriptGuest(ref dos, value.ScriptSourcePath, value.ScriptSourcePathLength + 1);
+		ReleaseScriptGuest(ref dos, value.ScriptArguments, value.ScriptArgumentLength);
+		if (value.Input.IsNotNull) ReleaseOwnedReader(value.Input, value.InputOwned);
 	}
 
 	private void ReleaseOwnedReader(BPTR input, uint ownership)
