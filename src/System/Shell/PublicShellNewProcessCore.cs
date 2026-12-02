@@ -31,6 +31,8 @@ internal static class PublicShellNewProcessCore
     {
         var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
         if (dos.IsNull) return false;
+        DOS.Error failure;
+        var launched = false;
         var memory = new CopperSharpNativeDosPlatform();
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         var process = (Process*)task.Raw;
@@ -39,9 +41,8 @@ internal static class PublicShellNewProcessCore
             (kind != ShellLaunchKind.NewCli && kind != ShellLaunchKind.NewShell &&
              kind != ShellLaunchKind.Cli))
         {
-            PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
-            global::Amiga.Exec.CloseLibrary(dos);
-            return false;
+            failure = DOS.Error.ObjectWrongType;
+            goto finish;
         }
         var entry = APTR.ExportAddress("copperos.shell.new-process");
         var windowName = window;
@@ -61,14 +62,12 @@ internal static class PublicShellNewProcessCore
         var message = Allocate(MessageBytes);
         if (message.IsNull)
         {
-            PublicShellFileServices.SetError(dos, DOS.Error.NoFreeStore);
-            global::Amiga.Exec.CloseLibrary(dos);
-            return false;
+            failure = DOS.Error.NoFreeStore;
+            goto finish;
         }
         var packet = (StartupMessage*)message.Raw;
         var prompt = APTR.FromPointer((uint)packet->Prompt);
         var directory = APTR.FromPointer((uint)packet->Directory);
-        DOS.Error failure;
         if (!PublicShellPromptServices.CopyTemplate(dos, cli, prompt, 256, out _) ||
             PublicShellPathVectors.GetCurrentDirName(dos, directory, 256) == 0 ||
             !ShellCliState.TryReadDefaultStack(ref memory, cli, out var defaultStack) || defaultStack < 0)
@@ -119,9 +118,9 @@ internal static class PublicShellNewProcessCore
         packet->Stack = defaultStack;
         packet->Owner = owner;
         global::Amiga.Exec.PutMsg(APTR.FromPointer((uint)&((Process*)child.Raw)->MessagePort), message);
-        PublicShellFileServices.SetError(dos, DOS.Error.None);
-        global::Amiga.Exec.CloseLibrary(dos);
-        return true;
+        failure = DOS.Error.None;
+        launched = true;
+        goto finish;
 
     closeStreams:
         if (startup.IsNotNull) _ = PublicShellFileServices.Close(dos, startup);
@@ -130,9 +129,10 @@ internal static class PublicShellNewProcessCore
         _ = PublicShellFileServices.Close(dos, input);
     freeMessage:
         Free(message, MessageBytes);
+    finish:
         PublicShellFileServices.SetError(dos, failure);
         global::Amiga.Exec.CloseLibrary(dos);
-        return false;
+        return launched;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

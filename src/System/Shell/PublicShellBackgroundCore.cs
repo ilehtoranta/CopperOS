@@ -73,13 +73,14 @@ internal static class PublicShellBackgroundCore
     {
         var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
         if (dos.IsNull) return false;
+        DOS.Error failure;
+        var launched = false;
         if (stackPresent > 1 || priorityPresent > 1 ||
             (stackPresent != 0 && (stack < 64 || stack > 16u * 1024u * 1024u)) ||
             (priorityPresent != 0 && (priority < -128 || priority > 127)))
         {
-            PublicShellFileServices.SetError(dos, DOS.Error.BadNumber);
-            global::Amiga.Exec.CloseLibrary(dos);
-            return false;
+            failure = DOS.Error.BadNumber;
+            goto finish;
         }
         var memory = new CopperSharpNativeDosPlatform();
         var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
@@ -89,9 +90,8 @@ internal static class PublicShellBackgroundCore
             (ownedStreams & ~7u) != 0 || command.IsNull || length > 65535 || command.Raw > uint.MaxValue - length ||
             (length != 0 && !memory.IsMapped(command, length)))
         {
-            PublicShellFileServices.SetError(dos, DOS.Error.ObjectWrongType);
-            global::Amiga.Exec.CloseLibrary(dos);
-            return false;
+            failure = DOS.Error.ObjectWrongType;
+            goto finish;
         }
         var entry = APTR.ExportAddress("copperos.shell.background");
         var hasDirectory = continuation.IsNotNull && currentDirectory.IsNotNull;
@@ -100,9 +100,8 @@ internal static class PublicShellBackgroundCore
         var message = Allocate(bytes);
         if (message.IsNull)
         {
-            PublicShellFileServices.SetError(dos, DOS.Error.NoFreeStore);
-            global::Amiga.Exec.CloseLibrary(dos);
-            return false;
+            failure = DOS.Error.NoFreeStore;
+            goto finish;
         }
         // RunCommand temporarily replaces the buffer of its current input
         // handle. A background command must not make that change on the
@@ -111,7 +110,6 @@ internal static class PublicShellBackgroundCore
         // file handle and buffer while preserving the underlying console.
         var privateInput = BPTR.Null;
         var privateOutput = BPTR.Null;
-        DOS.Error failure;
         var launchInput = input;
         // V40 RUN writes its notice to the launcher's redirected output.
         // An explicit NIL: is passed on; otherwise the child gets a separate
@@ -226,9 +224,9 @@ internal static class PublicShellBackgroundCore
         // The child waits on its own public message port until all fields are
         // initialized. It owns and frees the message after executing the line.
         global::Amiga.Exec.PutMsg(APTR.FromPointer((uint)&childProcess->MessagePort), message);
-        PublicShellFileServices.SetError(dos, DOS.Error.None);
-        global::Amiga.Exec.CloseLibrary(dos);
-        return true;
+        failure = DOS.Error.None;
+        launched = true;
+        goto finish;
 
     releaseLeases:
         PublicShellStreamLeaseCore.Abort(dos, in leases, created, retained);
@@ -237,9 +235,10 @@ internal static class PublicShellBackgroundCore
         if (privateOutput.IsNotNull) _ = PublicShellFileServices.Close(dos, privateOutput);
     freeMessage:
         Free(message, bytes);
+    finish:
         PublicShellFileServices.SetError(dos, failure);
         global::Amiga.Exec.CloseLibrary(dos);
-        return false;
+        return launched;
     }
 
     // Both workers wait for their startup messages. The parent can finish
