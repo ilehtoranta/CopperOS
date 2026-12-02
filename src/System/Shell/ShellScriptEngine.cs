@@ -317,7 +317,7 @@ public static partial class ShellScriptEngine
 		return value;
 	}
 
-	private static bool TryRestoreDeferredText<TPlatform>(
+	private static unsafe bool TryRestoreDeferredText<TPlatform>(
 		ref TPlatform platform,
 		in ShellScriptTextSlice source,
 		APTR destination,
@@ -332,6 +332,28 @@ public static partial class ShellScriptEngine
 			!platform.IsMapped(destination, destinationCapacity))
 			return false;
 
+#if COPPEROS_NATIVE_SHELL
+		// A deferred operand can already live inside the destination line buffer.
+		var input = (byte*)source.Data.Raw;
+		var output = (byte*)destination.Raw;
+		var remaining = source.Length;
+		if (output > input && output < input + remaining)
+		{
+			input += remaining;
+			output += remaining;
+			do
+			{
+				*--output = *--input;
+			} while (--remaining != 0);
+		}
+		else
+		{
+			do
+			{
+				*output++ = *input++;
+			} while (--remaining != 0);
+		}
+#else
 		var sourceEnd = source.Data.Raw + source.Length;
 		if (destination.Raw > source.Data.Raw &&
 			destination.Raw < sourceEnd)
@@ -350,6 +372,7 @@ public static partial class ShellScriptEngine
 				platform.WriteUInt8(destination, (int)position,
 					platform.ReadUInt8(source.Data, (int)position));
 		}
+#endif
 		platform.WriteUInt8(destination, (int)source.Length, 0);
 		return true;
 	}
