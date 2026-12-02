@@ -621,146 +621,17 @@ public static partial class ShellScriptEngine
             return AdvanceEmptyLine(ref platform, frame, in state,
                 nextLine, nextOffset, lineLength, out step);
         }
-        if (directive == ShellScriptDirectiveKind.Invalid)
+        if (directive != ShellScriptDirectiveKind.None)
         {
-            return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
-                ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
-        }
-        if (directive == ShellScriptDirectiveKind.Key)
-        {
-            var templateLength = lineLength - directiveArgument;
-            ref readonly var commandWorkspace = ref workspace._commandWorkspace;
-            if (state.CurrentLine != 1 || state.ScriptKeyTemplate.IsNull ||
-                state.ScriptKeyTemplateLength != 0 || templateLength == 0 ||
-                templateLength >= 4096 ||
-                !platform.IsMapped(state.ScriptKeyTemplate, 4096) ||
-                commandWorkspace.ErrorCodes.IsNull || commandWorkspace.ErrorCodeCapacity < 4)
-            {
-                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
-                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
-            }
-            platform.Copy(APTR.FromPointer(workspace.Line.Raw +
-                directiveArgument), state.ScriptKeyTemplate, templateLength);
-            platform.WriteUInt8(state.ScriptKeyTemplate, (int)templateLength,
-                0);
-            platform.Clear(APTR.FromPointer(state.ScriptKeyTemplate.Raw +
-                templateLength + 1), ShellScriptKeyExpansion.TemplateBufferCapacity -
-                templateLength - 1);
-            if (!ShellScriptKeyExpansion.TryInitializeDirectiveState(ref platform,
-                    state.ScriptKeyTemplate, templateLength))
-                return WritePlatformFailure(in state, lineLength,
-                    out step);
-            if (!platform.TryReadArgs(state.ScriptArguments,
-                    state.ScriptArgumentLength, state.ScriptKeyTemplate,
-                    templateLength, commandWorkspace.ErrorCodes,
-                    commandWorkspace.ErrorCodeCapacity, out var rdArgs) ||
-                rdArgs.IsNull)
-            {
-                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
-                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
-            }
-            platform.FreeArgs(rdArgs);
-            if (!ShellScriptFrameCodec.TrySetScriptKeyTemplate(ref platform,
-                    frame, state.ScriptKeyTemplate, templateLength))
-                return WritePlatformFailure(in state, lineLength,
-                    out step);
-            return AdvanceEmptyLine(ref platform, frame, in state,
-                nextLine, nextOffset, lineLength, out step);
-        }
-        if (directive is ShellScriptDirectiveKind.Bra or
-            ShellScriptDirectiveKind.Ket or ShellScriptDirectiveKind.Dollar or
-            ShellScriptDirectiveKind.Dot)
-        {
-            var delimiterCursor = new ShellTextCursor(APTR.FromPointer(
-                workspace.Line.Raw + directiveArgument),
-                lineLength - directiveArgument);
-            var delimiterResult = ShellTextParser.NextToken(ref platform,
-                ref delimiterCursor, workspace.CommandName,
-                workspace.CommandNameCapacity, out var delimiterLength, out _);
-            var endResult = ShellTextParser.NextToken(ref platform,
-                ref delimiterCursor, workspace._commandWorkspace.Token,
-                workspace._commandWorkspace.TokenCapacity, out _, out _);
-            if (state.ScriptKeyTemplateLength == 0 || delimiterLength != 1 ||
-                delimiterResult != (int)ShellTextTokenResult.Token ||
-                endResult != (int)ShellTextTokenResult.End ||
-                !(directive == ShellScriptDirectiveKind.Dot
-                    ? ShellScriptKeyExpansion.TrySetDot(ref platform,
-                        state.ScriptKeyTemplate, state.ScriptKeyTemplateLength,
-                        platform.ReadUInt8(workspace.CommandName, 0))
-                    : directive == ShellScriptDirectiveKind.Dollar
-                    ? ShellScriptKeyExpansion.TrySetDollar(ref platform,
-                        state.ScriptKeyTemplate, state.ScriptKeyTemplateLength,
-                        platform.ReadUInt8(workspace.CommandName, 0))
-                    : ShellScriptKeyExpansion.TrySetBracket(ref platform,
-                        state.ScriptKeyTemplate, state.ScriptKeyTemplateLength,
-                        directive == ShellScriptDirectiveKind.Bra ? 0u : 1u,
-                        platform.ReadUInt8(workspace.CommandName, 0))))
-            {
-                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
-                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
-            }
-            return AdvanceEmptyLine(ref platform, frame, in state,
-                nextLine, nextOffset, lineLength, out step);
-        }
-        if (directive == ShellScriptDirectiveKind.Default)
-        {
-            ref readonly var defaultsWorkspace = ref workspace._redirection;
-            var defaultCursor = new ShellTextCursor(APTR.FromPointer(
-                workspace.Line.Raw + directiveArgument),
-                lineLength - directiveArgument);
-            var nameResult = ShellTextParser.NextToken(ref platform,
-                ref defaultCursor, workspace.CommandName,
-                workspace.CommandNameCapacity, out var nameLength, out _);
-            var valueResult = ShellTextParser.NextToken(ref platform,
-                ref defaultCursor, defaultsWorkspace.Command,
-                defaultsWorkspace.CommandCapacity, out var valueLength, out _);
-            if (nameResult == (int)ShellTextTokenResult.End &&
-                valueResult == (int)ShellTextTokenResult.End)
-            {
-                // Workbench 3.1 accepts a bare .DEF as a no-op.
+            var status = ApplyScriptDirective(ref platform, frame, in state,
+                in workspace, lineLength, directive, directiveArgument);
+            if (status == ShellScriptStepStatus.Empty)
                 return AdvanceEmptyLine(ref platform, frame, in state,
                     nextLine, nextOffset, lineLength, out step);
-            }
-            var embeddedSeparator = FindByte(ref platform, workspace.CommandName,
-                nameLength, (byte)'=');
-            if (embeddedSeparator != uint.MaxValue)
-            {
-                var embeddedValueLength = nameLength - embeddedSeparator - 1;
-                if (embeddedSeparator == 0 ||
-                    embeddedValueLength >= defaultsWorkspace.CommandCapacity)
-                {
-                    return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
-                        ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
-                }
-                if (embeddedValueLength != 0)
-                    platform.Copy(APTR.FromPointer(workspace.CommandName.Raw +
-                        embeddedSeparator + 1), defaultsWorkspace.Command,
-                        embeddedValueLength);
-                platform.WriteUInt8(defaultsWorkspace.Command,
-                    (int)embeddedValueLength, 0);
-                nameLength = embeddedSeparator;
-                valueLength = embeddedValueLength;
-                valueResult = (int)ShellTextTokenResult.Token;
-            }
-            if (state.ScriptKeyTemplate.IsNull ||
-                state.ScriptKeyTemplateLength == 0 ||
-                !defaultsWorkspace.IsEnabled ||
-                nameResult != (int)ShellTextTokenResult.Token ||
-                (valueResult != (int)ShellTextTokenResult.Token &&
-                    valueResult != (int)ShellTextTokenResult.End) ||
-                // Workbench 3.1 accepts surplus .DEF tokens after either
-                // separator spelling and retains the first value.
-                !ShellScriptKeyExpansion.TryDefineDefault(ref platform,
-                    state.ScriptKeyTemplate, state.ScriptKeyTemplateLength,
-                    workspace.CommandName, nameLength, defaultsWorkspace.Command,
-                    valueResult == (int)ShellTextTokenResult.Token
-                        ? valueLength : 0))
-            {
-                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
-                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
-            }
-            return AdvanceEmptyLine(ref platform, frame, in state,
-                nextLine, nextOffset, lineLength, out step);
+            if (status == ShellScriptStepStatus.Malformed)
+                return FailAndAdvance(ref platform, frame, status, ShellInternalCommand.Unknown,
+                    nextLine, nextOffset, lineLength, out step);
+            return WritePlatformFailure(in state, lineLength, out step);
         }
 
         if ((state.Flags & ShellScriptFrameFlags.Skipping) != 0)
@@ -1260,6 +1131,139 @@ public static partial class ShellScriptEngine
             nextLine,
             nextOffset,
             lineLength);
+    }
+
+    private static ShellScriptStepStatus ApplyScriptDirective<TPlatform>(
+        ref TPlatform platform, APTR frame, in ShellScriptFrameState state,
+        in ShellScriptStepWorkspace workspace, uint lineLength,
+        ShellScriptDirectiveKind directive, uint directiveArgument)
+        where TPlatform : struct, IShellPlatform, IShellScriptPlatform
+    {
+        if (directive == ShellScriptDirectiveKind.Key)
+        {
+            var templateLength = lineLength - directiveArgument;
+            ref readonly var commandWorkspace = ref workspace._commandWorkspace;
+            if (state.CurrentLine != 1 || state.ScriptKeyTemplate.IsNull ||
+                state.ScriptKeyTemplateLength != 0 || templateLength == 0 ||
+                templateLength >= 4096 ||
+                !platform.IsMapped(state.ScriptKeyTemplate, 4096) ||
+                commandWorkspace.ErrorCodes.IsNull || commandWorkspace.ErrorCodeCapacity < 4)
+            {
+                return ShellScriptStepStatus.Malformed;
+            }
+            platform.Copy(APTR.FromPointer(workspace.Line.Raw +
+                directiveArgument), state.ScriptKeyTemplate, templateLength);
+            platform.WriteUInt8(state.ScriptKeyTemplate, (int)templateLength,
+                0);
+            platform.Clear(APTR.FromPointer(state.ScriptKeyTemplate.Raw +
+                templateLength + 1), ShellScriptKeyExpansion.TemplateBufferCapacity -
+                templateLength - 1);
+            if (!ShellScriptKeyExpansion.TryInitializeDirectiveState(ref platform,
+                    state.ScriptKeyTemplate, templateLength))
+                return ShellScriptStepStatus.PlatformFailure;
+            if (!platform.TryReadArgs(state.ScriptArguments,
+                    state.ScriptArgumentLength, state.ScriptKeyTemplate,
+                    templateLength, commandWorkspace.ErrorCodes,
+                    commandWorkspace.ErrorCodeCapacity, out var rdArgs) ||
+                rdArgs.IsNull)
+            {
+                return ShellScriptStepStatus.Malformed;
+            }
+            platform.FreeArgs(rdArgs);
+            if (!ShellScriptFrameCodec.TrySetScriptKeyTemplate(ref platform,
+                    frame, state.ScriptKeyTemplate, templateLength))
+                return ShellScriptStepStatus.PlatformFailure;
+            return ShellScriptStepStatus.Empty;
+        }
+        if (directive is ShellScriptDirectiveKind.Bra or
+            ShellScriptDirectiveKind.Ket or ShellScriptDirectiveKind.Dollar or
+            ShellScriptDirectiveKind.Dot)
+        {
+            var delimiterCursor = new ShellTextCursor(APTR.FromPointer(
+                workspace.Line.Raw + directiveArgument),
+                lineLength - directiveArgument);
+            var delimiterResult = ShellTextParser.NextToken(ref platform,
+                ref delimiterCursor, workspace.CommandName,
+                workspace.CommandNameCapacity, out var delimiterLength, out _);
+            var endResult = ShellTextParser.NextToken(ref platform,
+                ref delimiterCursor, workspace._commandWorkspace.Token,
+                workspace._commandWorkspace.TokenCapacity, out _, out _);
+            if (state.ScriptKeyTemplateLength == 0 || delimiterLength != 1 ||
+                delimiterResult != (int)ShellTextTokenResult.Token ||
+                endResult != (int)ShellTextTokenResult.End)
+                return ShellScriptStepStatus.Malformed;
+
+            var value = platform.ReadUInt8(workspace.CommandName, 0);
+            var updated = directive switch
+            {
+                ShellScriptDirectiveKind.Dot => ShellScriptKeyExpansion.TrySetDot(
+                    ref platform, state.ScriptKeyTemplate, state.ScriptKeyTemplateLength, value),
+                ShellScriptDirectiveKind.Dollar => ShellScriptKeyExpansion.TrySetDollar(
+                    ref platform, state.ScriptKeyTemplate, state.ScriptKeyTemplateLength, value),
+                _ => ShellScriptKeyExpansion.TrySetBracket(ref platform,
+                    state.ScriptKeyTemplate, state.ScriptKeyTemplateLength,
+                    directive == ShellScriptDirectiveKind.Bra ? 0u : 1u, value),
+            };
+            return updated ? ShellScriptStepStatus.Empty : ShellScriptStepStatus.Malformed;
+        }
+        if (directive == ShellScriptDirectiveKind.Default)
+        {
+            ref readonly var defaultsWorkspace = ref workspace._redirection;
+            var defaultCursor = new ShellTextCursor(APTR.FromPointer(
+                workspace.Line.Raw + directiveArgument),
+                lineLength - directiveArgument);
+            var nameResult = ShellTextParser.NextToken(ref platform,
+                ref defaultCursor, workspace.CommandName,
+                workspace.CommandNameCapacity, out var nameLength, out _);
+            var valueResult = ShellTextParser.NextToken(ref platform,
+                ref defaultCursor, defaultsWorkspace.Command,
+                defaultsWorkspace.CommandCapacity, out var valueLength, out _);
+            if (nameResult == (int)ShellTextTokenResult.End &&
+                valueResult == (int)ShellTextTokenResult.End)
+            {
+                // Workbench 3.1 accepts a bare .DEF as a no-op.
+                return ShellScriptStepStatus.Empty;
+            }
+            var embeddedSeparator = FindByte(ref platform, workspace.CommandName,
+                nameLength, (byte)'=');
+            if (embeddedSeparator != uint.MaxValue)
+            {
+                var embeddedValueLength = nameLength - embeddedSeparator - 1;
+                if (embeddedSeparator == 0 ||
+                    embeddedValueLength >= defaultsWorkspace.CommandCapacity)
+                {
+                    return ShellScriptStepStatus.Malformed;
+                }
+                if (embeddedValueLength != 0)
+                    platform.Copy(APTR.FromPointer(workspace.CommandName.Raw +
+                        embeddedSeparator + 1), defaultsWorkspace.Command,
+                        embeddedValueLength);
+                platform.WriteUInt8(defaultsWorkspace.Command,
+                    (int)embeddedValueLength, 0);
+                nameLength = embeddedSeparator;
+                valueLength = embeddedValueLength;
+                valueResult = (int)ShellTextTokenResult.Token;
+            }
+            if (state.ScriptKeyTemplate.IsNull ||
+                state.ScriptKeyTemplateLength == 0 ||
+                !defaultsWorkspace.IsEnabled ||
+                nameResult != (int)ShellTextTokenResult.Token ||
+                (valueResult != (int)ShellTextTokenResult.Token &&
+                    valueResult != (int)ShellTextTokenResult.End) ||
+                // Workbench 3.1 accepts surplus .DEF tokens after either
+                // separator spelling and retains the first value.
+                !ShellScriptKeyExpansion.TryDefineDefault(ref platform,
+                    state.ScriptKeyTemplate, state.ScriptKeyTemplateLength,
+                    workspace.CommandName, nameLength, defaultsWorkspace.Command,
+                    valueResult == (int)ShellTextTokenResult.Token
+                        ? valueLength : 0))
+            {
+                return ShellScriptStepStatus.Malformed;
+            }
+            return ShellScriptStepStatus.Empty;
+        }
+
+        return ShellScriptStepStatus.Malformed;
     }
 
     private static ShellScriptPromptProgress AdvanceInteractivePrompt<TPlatform>(
