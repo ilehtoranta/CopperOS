@@ -979,15 +979,14 @@ public static partial class ShellScriptEngine
             rawNameLength != 0 && ShellInternalCommandResolver.ResolveAvailable(
                 ref platform, state.Cli, workspace.CommandName, rawNameLength) == ShellInternalCommand.Run;
         var redirection = default(ShellRedirectionSpec);
-        if (workspace.Redirection.IsEnabled)
+        if (workspace._redirection.IsEnabled)
         {
-            var redirectionWorkspace = workspace.Redirection;
             var parsedRedirection = deferRunRedirection
                 ? ShellRedirectionParser.ParseRunLeading(ref platform, commandSource,
-                    commandLength, rawCursor.Position, in redirectionWorkspace,
+                    commandLength, rawCursor.Position, in workspace._redirection,
                     out redirection, out commandLength)
                 : ShellRedirectionParser.Parse(ref platform, commandSource,
-                    commandLength, in redirectionWorkspace, out redirection, out commandLength);
+                    commandLength, in workspace._redirection, out redirection, out commandLength);
             if (!parsedRedirection)
             {
                 RecordFailureAndAdvance(ref platform, frame, nextLine,
@@ -1000,7 +999,7 @@ public static partial class ShellScriptEngine
                     nextOffset,
                     lineLength);
             }
-            commandSource = redirectionWorkspace.Command;
+            commandSource = workspace._redirection.Command;
         }
 
         var cursor = new ShellTextCursor(commandSource, commandLength);
@@ -1045,38 +1044,19 @@ public static partial class ShellScriptEngine
             workspace.CommandName,
             commandNameLength);
         var lookup = default(ShellScriptLookupResult);
-        if (command == ShellInternalCommand.Unknown)
+        if (command == ShellInternalCommand.Unknown &&
+            !TryLookupCommand(ref platform, state.Cli, workspace.CommandName,
+                commandNameLength, in workspace._lookup, out lookup))
         {
-            var lookupWorkspace = workspace.Lookup;
-            if (!platform.TryLookupScriptCommand(
-                    state.Cli,
-                    workspace.CommandName,
-                    commandNameLength,
-                    in lookupWorkspace,
-                    out lookup) ||
-                (uint)lookup.Kind > (uint)ShellScriptLookupKind.Malformed ||
-                (uint)lookup.Origin > (uint)ShellScriptLookupOrigin.CommandPath ||
-                (lookup.PathLength != 0 &&
-                 (lookup.ResolvedPath.IsNull ||
-                  lookup.ResolvedPath.Raw != lookupWorkspace.Path.Raw ||
-                  lookup.PathLength >= lookupWorkspace.Capacity ||
-                  !platform.IsMapped(lookup.ResolvedPath, lookup.PathLength))) ||
-                (lookup.Kind == ShellScriptLookupKind.Script &&
-                 ((lookup.Origin is not ShellScriptLookupOrigin.ExplicitFile and
-                    not ShellScriptLookupOrigin.CurrentDirectory and
-                    not ShellScriptLookupOrigin.CommandPath) ||
-                  (lookup.Protection & FileProtection.Script) == 0)))
-            {
-                RecordFailureAndAdvance(ref platform, frame, nextLine,
-                    nextOffset, (int)ShellCommandResult.Error);
-        return WriteStep(out step,
-                    ShellScriptStepStatus.PlatformFailure,
-                    command,
-                    (int)ShellCommandResult.Error,
-                    nextLine,
-                    nextOffset,
-                    lineLength);
-            }
+            RecordFailureAndAdvance(ref platform, frame, nextLine,
+                nextOffset, (int)ShellCommandResult.Error);
+            return WriteStep(out step,
+                ShellScriptStepStatus.PlatformFailure,
+                command,
+                (int)ShellCommandResult.Error,
+                nextLine,
+                nextOffset,
+                lineLength);
         }
         var skipping = (state.Flags & ShellScriptFrameFlags.Skipping) != 0;
         if (skipping && !AllowedWhileSkipping(command))
@@ -1112,10 +1092,9 @@ public static partial class ShellScriptEngine
                 redirectionToOpen.OutputLength = 0;
             }
         }
-        var redirectionHandles = default(ShellRedirectionHandles);
         if (!ShellRedirectionTransaction.TryOpen(
-                ref platform, in state, in redirectionToOpen,
-                out redirectionHandles))
+                ref platform, in state, state.Output, in redirectionToOpen,
+                out var redirectionHandles))
         {
             RecordFailureAndAdvance(ref platform, frame, nextLine,
                 nextOffset, (int)ShellCommandResult.Error);
@@ -1191,12 +1170,11 @@ public static partial class ShellScriptEngine
                 APTR.Null,
                 deferRunRedirection ? redirectionHandles.Owned : 0,
                 builtinErrorOutput);
-            var commandWorkspace = workspace.CommandWorkspace;
             commandResult = ShellCommandDispatcher.Dispatch(
                 ref platform,
                 in invocation,
                 command,
-                in commandWorkspace);
+                in workspace._commandWorkspace);
             if (deferRunRedirection && command == ShellInternalCommand.Run &&
                 commandResult == (int)ShellCommandResult.Ok)
                 redirectionHandles.Owned = 0;
@@ -1234,8 +1212,8 @@ public static partial class ShellScriptEngine
             // External programs own their output.
             // Preserve the captured outcome even if reporting it fails.
             _ = ShellScriptDiagnostics.WriteDosError(ref platform, builtinErrorOutput,
-                diagnostics.IoError, workspace.CommandWorkspace.First,
-                workspace.CommandWorkspace.FirstCapacity);
+                diagnostics.IoError, workspace._commandWorkspace.First,
+                workspace._commandWorkspace.FirstCapacity);
         }
         if (diagnosticsCaptured && command != ShellInternalCommand.Quit &&
             (state.Flags & ShellScriptFrameFlags.Interactive) == 0 &&
@@ -1244,7 +1222,7 @@ public static partial class ShellScriptEngine
             _ = ShellScriptDiagnostics.WriteReturnCode(ref platform, redirectionHandles.Error,
                 workspace.CommandName, commandNameLength, commandResult);
         if (!ShellRedirectionTransaction.Close(
-                ref platform, in state, ref redirectionHandles,
+                ref platform, state.Cli, ref redirectionHandles,
                 out var closeFailure, out var closeFailureCaptured))
         {
             commandResult = (int)ShellCommandResult.Error;
@@ -1536,8 +1514,8 @@ public static partial class ShellScriptEngine
 				frame, in expansion))
 				return ShellScriptPromptProgress.Failed;
 		}
-		var token = workspace.CommandWorkspace.Token;
-		var capacity = workspace.CommandWorkspace.TokenCapacity;
+		var token = workspace._commandWorkspace.Token;
+		var capacity = workspace._commandWorkspace.TokenCapacity;
 		if (token.IsNull || capacity == 0 ||
 			!platform.IsMapped(token, capacity))
 			return ShellScriptPromptProgress.Failed;
@@ -1591,7 +1569,7 @@ public static partial class ShellScriptEngine
 		}
 		TrimCommandStart(ref platform, ref commandSource, ref commandLength);
 		var aliasWorkspace = workspace.AliasExpansion;
-		if (!aliasWorkspace.IsEnabled || !workspace.Redirection.IsEnabled ||
+		if (!aliasWorkspace.IsEnabled || !workspace._redirection.IsEnabled ||
 			!platform.TryExpandScriptAlias(state.Cli, commandSource,
 				commandLength, aliasWorkspace.Line, aliasWorkspace.Capacity,
 				out var expanded, out var expandedLength) || expanded > 1 ||
@@ -1607,13 +1585,12 @@ public static partial class ShellScriptEngine
 		}
 		if (!ExpandVariables(ref platform, state.Cli, in workspace, ref commandSource, ref commandLength))
 			return ShellScriptPromptProgress.Failed;
-		var redirectionWorkspace = workspace.Redirection;
 		if (!ShellRedirectionParser.Parse(ref platform, commandSource,
-			commandLength, in redirectionWorkspace, out var redirection,
+			commandLength, in workspace._redirection, out var redirection,
 			out commandLength))
 			return RecordPromptCommandFailure(ref platform, frame, in state,
 				in segment, ref expansion, out commandResult);
-		commandSource = redirectionWorkspace.Command;
+		commandSource = workspace._redirection.Command;
 		var cursor = new ShellTextCursor(commandSource, commandLength);
 		var tokenResult = ShellTextParser.NextToken(ref platform, ref cursor,
 			workspace.CommandName, workspace.CommandNameCapacity,
@@ -1633,29 +1610,11 @@ public static partial class ShellScriptEngine
 		command = ShellInternalCommandResolver.ResolveAvailable(ref platform,
 			state.Cli, workspace.CommandName, commandNameLength);
 		var lookup = default(ShellScriptLookupResult);
-		if (command == ShellInternalCommand.Unknown)
-		{
-			var lookupWorkspace = workspace.Lookup;
-			if (!lookupWorkspace.IsEnabled ||
-				!platform.TryLookupScriptCommand(state.Cli,
-					workspace.CommandName, commandNameLength, in lookupWorkspace,
-					out lookup) ||
-				(uint)lookup.Kind > (uint)ShellScriptLookupKind.Malformed ||
-				(uint)lookup.Origin > (uint)ShellScriptLookupOrigin.CommandPath ||
-				(lookup.PathLength != 0 &&
-					(lookup.ResolvedPath.IsNull ||
-					 lookup.ResolvedPath.Raw != lookupWorkspace.Path.Raw ||
-					 lookup.PathLength >= lookupWorkspace.Capacity ||
-					 !platform.IsMapped(lookup.ResolvedPath,
-						 lookup.PathLength))) ||
-				(lookup.Kind == ShellScriptLookupKind.Script &&
-					((lookup.Origin is not
-						ShellScriptLookupOrigin.ExplicitFile and not
-						ShellScriptLookupOrigin.CurrentDirectory and not
-						ShellScriptLookupOrigin.CommandPath) ||
-					 (lookup.Protection & FileProtection.Script) == 0)))
-				return ShellScriptPromptProgress.Failed;
-		}
+		if (command == ShellInternalCommand.Unknown &&
+			(!workspace._lookup.IsEnabled ||
+			 !TryLookupCommand(ref platform, state.Cli, workspace.CommandName,
+				 commandNameLength, in workspace._lookup, out lookup)))
+			return ShellScriptPromptProgress.Failed;
 		if (workspace.PromptCapturePath.IsNull ||
 			!ShellScriptTemporaryPath.TryBuildPrompt(ref platform, frame,
 				workspace.PromptCapturePath,
@@ -1669,15 +1628,12 @@ public static partial class ShellScriptEngine
 				capturePathLength, 0, out var captureOutput) ||
 			captureOutput.IsNull)
 			return ShellScriptPromptProgress.Failed;
-		var commandFrame = state;
-		commandFrame.Output = captureOutput;
 		if (!ShellRedirectionTransaction.TryOpen(ref platform,
-			in commandFrame, in redirection, out var handles))
+			in state, captureOutput, in redirection, out var handles))
 		{
 			platform.TryCloseScriptRedirection(state.Cli, captureOutput);
 			return ShellScriptPromptProgress.Failed;
 		}
-		var commandCursor = cursor;
 		var platformSuccess = true;
 		var continuation = APTR.Null;
 		if (command == ShellInternalCommand.Unknown)
@@ -1689,11 +1645,11 @@ public static partial class ShellScriptEngine
 				CommandName = workspace.CommandName,
 				CommandNameLength = commandNameLength,
 				Arguments = new ShellScriptTextSlice(
-					commandCursor.Position < commandLength
+					cursor.Position < commandLength
 						? APTR.FromPointer(commandSource.Raw +
-							commandCursor.Position)
+							cursor.Position)
 						: APTR.Null,
-					commandLength - commandCursor.Position),
+					commandLength - cursor.Position),
 			};
 			platformSuccess = platform.TryExecuteScriptCommand(state.Cli,
 				frame, in invocation, in lookup, handles.Input, handles.Output,
@@ -1701,17 +1657,16 @@ public static partial class ShellScriptEngine
 		}
 		else
 		{
-			var argumentText = commandCursor.Position < commandLength
-				? APTR.FromPointer(commandSource.Raw + commandCursor.Position)
+			var argumentText = cursor.Position < commandLength
+				? APTR.FromPointer(commandSource.Raw + cursor.Position)
 				: APTR.Null;
-			var argumentLength = commandLength - commandCursor.Position;
+			var argumentLength = commandLength - cursor.Position;
 			var invocation = new CommandInvocation(argumentText,
 				argumentLength, APTR.Null, APTR.Null, handles.Input,
 				handles.Output, handles.Error, state.CurrentDirectory,
 				state.Cli, 0, 0);
-			var commandWorkspace = workspace.CommandWorkspace;
 			commandResult = ShellCommandDispatcher.Dispatch(ref platform,
-				in invocation, command, in commandWorkspace);
+				in invocation, command, in workspace._commandWorkspace);
 		}
 		var diagnostics = default(ShellCommandDiagnostics);
 		var diagnosticsCaptured = continuation.IsNull &&
@@ -1719,7 +1674,7 @@ public static partial class ShellScriptEngine
 				platformSuccess ? commandResult :
 					(int)ShellCommandResult.Error, out diagnostics);
 		if (!ShellRedirectionTransaction.Close(ref platform,
-			in commandFrame, ref handles, out var closeFailure,
+			state.Cli, ref handles, out var closeFailure,
 			out var closeFailureCaptured))
 		{
 			commandResult = (int)ShellCommandResult.Error;
@@ -1842,6 +1797,24 @@ public static partial class ShellScriptEngine
         ShellScriptStepStatus.Malformed or ShellScriptStepStatus.CommandSyntaxError or ShellScriptStepStatus.UnsupportedOperator or
         ShellScriptStepStatus.Interrupted or ShellScriptStepStatus.Terminated;
 
+    private static bool TryLookupCommand<TPlatform>(ref TPlatform platform, APTR cli,
+        APTR name, uint nameLength, in ShellScriptLookupWorkspace workspace,
+        out ShellScriptLookupResult lookup)
+        where TPlatform : struct, IShellPlatform, IShellScriptPlatform
+    {
+        return platform.TryLookupScriptCommand(cli, name, nameLength, in workspace, out lookup) &&
+            (uint)lookup.Kind <= (uint)ShellScriptLookupKind.Malformed &&
+            (uint)lookup.Origin <= (uint)ShellScriptLookupOrigin.CommandPath &&
+            (lookup.PathLength == 0 ||
+             (lookup.ResolvedPath.IsNotNull && lookup.ResolvedPath.Raw == workspace.Path.Raw &&
+              lookup.PathLength < workspace.Capacity &&
+              platform.IsMapped(lookup.ResolvedPath, lookup.PathLength))) &&
+            (lookup.Kind != ShellScriptLookupKind.Script ||
+             ((lookup.Origin is ShellScriptLookupOrigin.ExplicitFile or
+                  ShellScriptLookupOrigin.CurrentDirectory or ShellScriptLookupOrigin.CommandPath) &&
+              (lookup.Protection & FileProtection.Script) != 0));
+    }
+
     private static bool ValidWorkspace<TPlatform>(
         ref TPlatform platform,
         in ShellScriptStepWorkspace workspace)
@@ -1882,9 +1855,9 @@ public static partial class ShellScriptEngine
         in ShellScriptStepWorkspace workspace, ref APTR source, ref uint length)
         where TPlatform : struct, IShellPlatform
     {
-        if (!workspace.Redirection.IsEnabled || !workspace.AliasExpansion.IsEnabled) return true;
-        var output = workspace.Redirection.Command;
-        var capacity = workspace.Redirection.CommandCapacity;
+        if (!workspace._redirection.IsEnabled || !workspace._aliasExpansion.IsEnabled) return true;
+        var output = workspace._redirection.Command;
+        var capacity = workspace._redirection.CommandCapacity;
         var stable = workspace.AliasExpansion.Line;
         if (source == output)
         {
@@ -1894,7 +1867,7 @@ public static partial class ShellScriptEngine
         }
         if (!ShellVariableExpansion.TryExpand(ref platform, cli, source, length,
             output, capacity, workspace.CommandName, workspace.CommandNameCapacity,
-            workspace.CommandWorkspace.Token, workspace.CommandWorkspace.TokenCapacity,
+            workspace._commandWorkspace.Token, workspace._commandWorkspace.TokenCapacity,
             out var written, out var changed)) return false;
         if (!changed) return true;
         if (written >= workspace.AliasExpansion.Capacity) return false;

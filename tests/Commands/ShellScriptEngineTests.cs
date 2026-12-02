@@ -615,6 +615,33 @@ public sealed class ShellScriptEngineTests
 	}
 
     [Theory]
+    [InlineData("external", 21u, 2)]
+    [InlineData("external >out", 22u, 3)]
+    public void Prompt_substitution_uses_capture_output_unless_explicitly_redirected(
+        string command, uint output, int streamCount)
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        platform.Store.DistinctRedirectionHandles = true;
+        platform.Store.ScriptPromptText = $"prefix `{command}` suffix";
+        var frame = InitializeFrame(ref platform,
+            ShellScriptFrameFlags.Active | ShellScriptFrameFlags.Interactive);
+        var workspace = CreatePromptWorkspace();
+
+        var run = ShellScriptEngine.Run(ref platform, frame, in workspace, 12);
+
+        Assert.Equal(ShellScriptStepStatus.EndOfFile, run.Status);
+        Assert.Equal("prefix  suffix", platform.Store.OutputText);
+        Assert.Equal(1u, platform.Store.LastScriptInput.Raw);
+        Assert.Equal(output, platform.Store.LastScriptOutput.Raw);
+        Assert.Equal(1u, platform.Store.LastScriptError.Raw);
+        Assert.Equal(streamCount, platform.Store.RedirectionOpenCount);
+        Assert.Equal(streamCount, platform.Store.RedirectionCloseCount);
+        Assert.Equal(1, platform.Store.ScriptDeleteCount);
+        Assert.True(ShellScriptFrameCodec.TryRead(ref platform, frame, out var state));
+        Assert.Equal(1u, state.Output.Raw);
+    }
+
+    [Theory]
     [InlineData("Echo prefix`Echo value`suffix\n", "prefixvaluesuffix\n")]
     [InlineData("Echo \"`Echo 2500000`\"\n", "2500000\n")]
     [InlineData("Echo `Echo one`-`Echo two`\n", "one-two\n")]

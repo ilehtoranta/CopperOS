@@ -36,11 +36,11 @@ public struct ShellRedirectionSpec
     /// <summary>One when <c>*&lt;&gt;</c> routes errors to standard output.</summary>
     public uint ErrorToOutput { get; set; }
 
-    public bool HasInput => InputPath.IsNotNull && InputLength != 0;
-    public bool HasOutput => OutputPath.IsNotNull && OutputLength != 0;
-    public bool HasErrorPath => ErrorPath.IsNotNull && ErrorLength != 0;
-    public bool HasError => HasErrorPath || ErrorToOutput != 0;
-    public bool IsEmpty => !HasInput && !HasOutput && !HasError;
+    public readonly bool HasInput => InputPath.IsNotNull && InputLength != 0;
+    public readonly bool HasOutput => OutputPath.IsNotNull && OutputLength != 0;
+    public readonly bool HasErrorPath => ErrorPath.IsNotNull && ErrorLength != 0;
+    public readonly bool HasError => HasErrorPath || ErrorToOutput != 0;
+    public readonly bool IsEmpty => !HasInput && !HasOutput && !HasError;
 }
 
 /// <summary>Caller-owned buffers used while parsing one command line.</summary>
@@ -84,7 +84,7 @@ public struct ShellRedirectionWorkspace
     public APTR ErrorPath { readonly get => _errorPath; set => _errorPath = value; }
     public uint ErrorCapacity { readonly get => _errorCapacity; set => _errorCapacity = value; }
 
-    public bool IsEnabled => !Command.IsNull && CommandCapacity >= 2;
+    public readonly bool IsEnabled => !Command.IsNull && CommandCapacity >= 2;
 }
 
 /// <summary>Temporary stream handles opened for one command.</summary>
@@ -512,43 +512,54 @@ public static class ShellRedirectionTransaction
         in ShellScriptFrameState frame,
         in ShellRedirectionSpec spec,
         out ShellRedirectionHandles handles)
+        where TPlatform : struct, IShellPlatform, IShellScriptPlatform =>
+        TryOpen(ref platform, in frame, frame.Output, in spec, out handles);
+
+    internal static bool TryOpen<TPlatform>(
+        ref TPlatform platform,
+        in ShellScriptFrameState frame,
+        BPTR output,
+        in ShellRedirectionSpec spec,
+        out ShellRedirectionHandles handles)
         where TPlatform : struct, IShellPlatform, IShellScriptPlatform
     {
-        handles = new ShellRedirectionHandles
-        {
-            Input = frame.Input,
-            Output = frame.Output,
-            Error = frame.Error,
-        };
-        if (spec.ErrorToOutput > 1 ||
-            (spec.ErrorToOutput != 0 && spec.HasErrorPath))
-            return false;
-        if (spec.HasInput && (!platform.TryOpenScriptInput(
-                frame.Cli, spec.InputPath, spec.InputLength,
-                out handles.Input) || handles.Input.IsNull))
+        var cli = frame.Cli;
+        var errorToOutput = spec.ErrorToOutput;
+        var hasErrorPath = spec.HasErrorPath;
+        handles.Input = frame.Input;
+        handles.Output = output;
+        handles.Error = frame.Error;
+        handles.Owned = 0;
+        if (errorToOutput > 1 || (errorToOutput != 0 && hasErrorPath))
             return false;
         if (spec.HasInput)
-            handles.Owned |= 1;
-        if (spec.HasOutput && (!platform.TryOpenScriptOutput(
-                frame.Cli, spec.OutputPath, spec.OutputLength,
-                spec.OutputAppend, out handles.Output) ||
-                handles.Output.IsNull))
         {
-            Rollback(ref platform, in frame, ref handles);
-            return false;
+            if (!platform.TryOpenScriptInput(cli, spec.InputPath, spec.InputLength,
+                    out handles.Input) || handles.Input.IsNull)
+                return false;
+            handles.Owned |= 1;
         }
         if (spec.HasOutput)
-            handles.Owned |= 2;
-        if (spec.HasErrorPath && (!platform.TryOpenScriptOutput(
-                frame.Cli, spec.ErrorPath, spec.ErrorLength,
-                spec.ErrorAppend, out handles.Error) || handles.Error.IsNull))
         {
-            Rollback(ref platform, in frame, ref handles);
-            return false;
+            if (!platform.TryOpenScriptOutput(cli, spec.OutputPath, spec.OutputLength,
+                    spec.OutputAppend, out handles.Output) || handles.Output.IsNull)
+            {
+                Rollback(ref platform, cli, ref handles);
+                return false;
+            }
+            handles.Owned |= 2;
         }
-        if (spec.HasErrorPath)
+        if (hasErrorPath)
+        {
+            if (!platform.TryOpenScriptOutput(cli, spec.ErrorPath, spec.ErrorLength,
+                    spec.ErrorAppend, out handles.Error) || handles.Error.IsNull)
+            {
+                Rollback(ref platform, cli, ref handles);
+                return false;
+            }
             handles.Owned |= 4;
-        if (spec.ErrorToOutput != 0)
+        }
+        if (errorToOutput != 0)
             handles.Error = handles.Output;
         return true;
     }
@@ -558,11 +569,17 @@ public static class ShellRedirectionTransaction
         in ShellScriptFrameState frame,
         ref ShellRedirectionHandles handles)
         where TPlatform : struct, IShellPlatform, IShellScriptPlatform =>
-        Close(ref platform, in frame, ref handles, out _, out _);
+        Close(ref platform, frame.Cli, ref handles, out _, out _);
 
     /// <summary>Closes every owned handle while retaining the first close error.</summary>
     public static bool Close<TPlatform>(ref TPlatform platform,
         in ShellScriptFrameState frame, ref ShellRedirectionHandles handles,
+        out ShellCommandDiagnostics failure, out bool failureCaptured)
+        where TPlatform : struct, IShellPlatform, IShellScriptPlatform =>
+        Close(ref platform, frame.Cli, ref handles, out failure, out failureCaptured);
+
+    internal static bool Close<TPlatform>(ref TPlatform platform,
+        APTR cli, ref ShellRedirectionHandles handles,
         out ShellCommandDiagnostics failure, out bool failureCaptured)
         where TPlatform : struct, IShellPlatform, IShellScriptPlatform
     {
@@ -570,13 +587,13 @@ public static class ShellRedirectionTransaction
         failureCaptured = false;
         var success = true;
         if ((handles.Owned & 4) != 0)
-            CloseOne(ref platform, frame.Cli, handles.Error,
+            CloseOne(ref platform, cli, handles.Error,
                 ref success, ref failure, ref failureCaptured);
         if ((handles.Owned & 2) != 0)
-            CloseOne(ref platform, frame.Cli, handles.Output,
+            CloseOne(ref platform, cli, handles.Output,
                 ref success, ref failure, ref failureCaptured);
         if ((handles.Owned & 1) != 0)
-            CloseOne(ref platform, frame.Cli, handles.Input,
+            CloseOne(ref platform, cli, handles.Input,
                 ref success, ref failure, ref failureCaptured);
         handles.Owned = 0;
         return success;
@@ -595,13 +612,13 @@ public static class ShellRedirectionTransaction
     }
 
     private static void Rollback<TPlatform>(ref TPlatform platform,
-        in ShellScriptFrameState frame, ref ShellRedirectionHandles handles)
+        APTR cli, ref ShellRedirectionHandles handles)
         where TPlatform : struct, IShellPlatform, IShellScriptPlatform
     {
-        var captured = platform.TryCaptureCommandDiagnostics(frame.Cli,
+        var captured = platform.TryCaptureCommandDiagnostics(cli,
             (int)ShellCommandResult.Error, out var openingFailure);
-        Close(ref platform, in frame, ref handles);
+        Close(ref platform, cli, ref handles, out _, out _);
         if (captured)
-            platform.TryPublishCommandDiagnostics(frame.Cli, in openingFailure);
+            platform.TryPublishCommandDiagnostics(cli, in openingFailure);
     }
 }
