@@ -53,26 +53,25 @@ public static class ShellCommandSource
     }
 
     public static bool IsValid<TMemory>(ref TMemory memory, BPTR source)
-        where TMemory : struct, IAmigaGuestMemory => TryGetLength(ref memory, source, out _);
+        where TMemory : struct, IAmigaGuestMemory => GetLength(ref memory, source) != 0;
 
-    private static unsafe bool TryGetLength<TMemory>(ref TMemory memory, BPTR source, out uint length)
+    private static unsafe uint GetLength<TMemory>(ref TMemory memory, BPTR source)
         where TMemory : struct, IAmigaGuestMemory
     {
-        length = 0;
-        if (source.IsNull || source.Raw > (uint.MaxValue >> 2)) return false;
+        if (source.IsNull || source.Raw > (uint.MaxValue >> 2)) return 0;
         var address = source.Address;
-        if (address.Raw > uint.MaxValue - HeaderSize || !memory.IsMapped(address, HeaderSize)) return false;
+        if (address.Raw > uint.MaxValue - HeaderSize || !memory.IsMapped(address, HeaderSize)) return 0;
 #if COPPEROS_NATIVE_SHELL
         var header = (CommandHeader*)address.Raw;
-        if (header->Magic != Magic) return false;
-        length = header->Length;
+        if (header->Magic != Magic) return 0;
+        var length = header->Length;
 #else
-        if (memory.ReadUInt32(address, 0) != Magic) return false;
-        length = memory.ReadUInt32(address, 4);
+        if (memory.ReadUInt32(address, 0) != Magic) return 0;
+        var length = memory.ReadUInt32(address, 4);
 #endif
         return length != 0 && length <= MaximumText + 1 &&
             address.Raw <= uint.MaxValue - HeaderSize - length &&
-            memory.IsMapped(address, HeaderSize + length);
+            memory.IsMapped(address, HeaderSize + length) ? length : 0;
     }
 
     /// <summary>Reads with FGets-style line and cursor behavior.</summary>
@@ -81,41 +80,52 @@ public static class ShellCommandSource
         where TMemory : struct, IAmigaGuestMemory
     {
         length = 0; nextOffset = offset; eof = 0;
-        if (!TryGetLength(ref memory, source, out var available) || destination.IsNull || capacity < 2 ||
+        var available = GetLength(ref memory, source);
+        if (available == 0 || destination.IsNull || capacity < 2 ||
             destination.Raw > uint.MaxValue - capacity || !memory.IsMapped(destination, capacity)) return false;
         if (offset >= available) { eof = 1; return true; }
         var owner = source.Address;
+        var limit = available - offset;
+        if (limit >= capacity) limit = capacity - 1;
 #if COPPEROS_NATIVE_SHELL
-        var input = (byte*)(owner.Raw + HeaderSize);
+        var input = (byte*)(owner.Raw + HeaderSize + offset);
         var output = (byte*)destination.Raw;
 #endif
+        var count = 0u;
         var terminated = false;
-        while (nextOffset < available && length + 1 < capacity)
+        while (count < limit)
         {
 #if COPPEROS_NATIVE_SHELL
-            var value = input[nextOffset++];
-            if (value == (byte)'\n') { terminated = true; break; }
-            output[length++] = value;
+            var value = input[count];
 #else
-            var value = memory.ReadUInt8(owner, (int)(HeaderSize + nextOffset++));
-            if (value == (byte)'\n') { terminated = true; break; }
-            memory.WriteUInt8(destination, (int)length++, value);
+            var value = memory.ReadUInt8(owner, (int)(HeaderSize + offset + count));
 #endif
-        }
+            if (value == (byte)'\n') { terminated = true; break; }
 #if COPPEROS_NATIVE_SHELL
-        if (terminated && length != 0 && output[length - 1] == (byte)'\r') length--;
-        output[length] = 0;
+            output[count] = value;
 #else
-        if (terminated && length != 0 && memory.ReadUInt8(destination, (int)length - 1) == (byte)'\r') length--;
-        memory.WriteUInt8(destination, (int)length, 0);
+            memory.WriteUInt8(destination, (int)count, value);
 #endif
+            count++;
+        }
+        nextOffset = offset + count;
+        if (terminated) nextOffset++;
+#if COPPEROS_NATIVE_SHELL
+        if (terminated && count != 0 && output[count - 1] == (byte)'\r') count--;
+        output[count] = 0;
+#else
+        if (terminated && count != 0 && memory.ReadUInt8(destination, (int)count - 1) == (byte)'\r') count--;
+        memory.WriteUInt8(destination, (int)count, 0);
+#endif
+        length = count;
         return true;
     }
 
     public static unsafe bool Release<TMemory>(ref TMemory memory, BPTR source)
         where TMemory : struct, IShellRunnerMemory
     {
-        if (!TryGetLength(ref memory, source, out var length)) return false;
+        var length = GetLength(ref memory, source);
+        if (length == 0) return false;
         var address = source.Address;
 #if COPPEROS_NATIVE_SHELL
         ((CommandHeader*)address.Raw)->Magic = 0;
