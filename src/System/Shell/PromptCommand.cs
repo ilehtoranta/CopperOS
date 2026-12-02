@@ -17,16 +17,9 @@ public static class PromptCommand
         if (invocation.Cli.IsNull || valueBuffer.IsNull || valueCapacity == 0)
             return (int)ShellCommandResult.Fail;
 
-        if (!ReadArgsCommandSupport.Prepare(ref platform, valueBuffer,
-                valueCapacity, ReadArgsCommandTemplate.Prompt,
-                ReadArgsPointerResultRecord.Size,
-                out var resultArray, out var templateLength))
-            return (int)ShellCommandResult.Error;
-
-        if (!platform.TryReadArgs(invocation.ArgumentText,
-                invocation.ArgumentLength, valueBuffer, templateLength,
-                resultArray, ReadArgsPointerResultRecord.Size,
-                out var rdArgs) || rdArgs.IsNull)
+        if (!ReadArgsCommandSupport.TryRead(ref platform, in invocation,
+                valueBuffer, valueCapacity, ReadArgsCommandTemplate.Prompt,
+                ReadArgsPointerResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
 
         if (!ReadArgsPointerResultRecordCodec.TryRead(ref platform,

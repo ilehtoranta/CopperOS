@@ -45,16 +45,9 @@ public static class PathCommand
         uint optionMask = 0;
         uint pathBytes = 0;
         uint pathCount = 0;
-        if (!ReadArgsCommandSupport.Prepare(ref platform, tokenBuffer,
-                tokenCapacity, ReadArgsCommandTemplate.Path,
-                PathReadArgsResultRecord.Size,
-                out var resultArray, out var templateLength))
-            return (int)ShellCommandResult.Error;
-
-        if (!platform.TryReadArgs(invocation.ArgumentText,
-                invocation.ArgumentLength, tokenBuffer, templateLength,
-                resultArray, PathReadArgsResultRecord.Size,
-                out var rdArgs) || rdArgs.IsNull)
+        if (!ReadArgsCommandSupport.TryRead(ref platform, in invocation,
+                tokenBuffer, tokenCapacity, ReadArgsCommandTemplate.Path,
+                PathReadArgsResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
 
         if (!PathReadArgsResultRecordCodec.TryRead(ref platform,

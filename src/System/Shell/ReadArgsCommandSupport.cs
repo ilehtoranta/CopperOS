@@ -10,8 +10,8 @@ namespace CopperOS.Shell;
 /// <summary>
 /// Fixed ReadArgs templates used by commands that have no caller-owned
 /// template storage.  The template is written into the supplied guest buffer
-/// and the result array follows its terminating NUL at a four-byte-aligned
-/// guest address. Native builds copy immutable C string literals directly into guest memory.
+/// by the host adapter. Native builds borrow the immutable template and keep
+/// the same four-byte-aligned result slot layout in the command workspace.
 /// </summary>
 internal enum ReadArgsCommandTemplate : byte
 {
@@ -129,6 +129,25 @@ internal static class ReadArgsPointerVector
 
 internal static class ReadArgsCommandSupport
 {
+    public static bool TryRead<TPlatform>(
+        ref TPlatform platform,
+        in CommandInvocation invocation,
+        APTR buffer,
+        uint capacity,
+        ReadArgsCommandTemplate template,
+        uint resultBytes,
+        out APTR resultArray,
+        out APTR rdArgs)
+        where TPlatform : struct, IShellPlatform
+    {
+        rdArgs = APTR.Null;
+        return Prepare(ref platform, buffer, capacity, template, resultBytes,
+            out resultArray, out var templateAddress, out var templateLength) &&
+            platform.TryReadArgs(invocation.ArgumentText, invocation.ArgumentLength,
+                templateAddress, templateLength, resultArray, resultBytes, out rdArgs) &&
+            rdArgs.IsNotNull;
+    }
+
     public static bool Prepare<TPlatform>(
         ref TPlatform platform,
         APTR buffer,
@@ -136,12 +155,14 @@ internal static class ReadArgsCommandSupport
         ReadArgsCommandTemplate template,
         uint resultBytes,
         out APTR resultArray,
+        out APTR templateAddress,
         out uint templateLength)
         where TPlatform : struct, IShellPlatform
     {
         var text = GetTemplate(template);
         templateLength = GetLength(text);
         resultArray = APTR.Null;
+        templateAddress = APTR.Null;
         var templateBytes = templateLength + 1;
         if (buffer.IsNull || resultBytes == 0 ||
             capacity < templateBytes ||
@@ -158,27 +179,29 @@ internal static class ReadArgsCommandSupport
         if (padding > remaining || resultBytes > remaining - padding)
             return false;
 
-        Write(ref platform, buffer, text, templateLength);
+        templateAddress = ResolveTemplate(ref platform, buffer, text, templateLength);
         resultArray = APTR.FromPointer(resultAddress + padding);
         return true;
     }
 
-    public static bool TryWriteTemplate<TPlatform>(
+    public static bool TryPrepareTemplate<TPlatform>(
         ref TPlatform platform,
         APTR buffer,
         uint capacity,
         ReadArgsCommandTemplate template,
+        out APTR templateAddress,
         out uint templateLength)
         where TPlatform : struct, IShellPlatform
     {
         var text = GetTemplate(template);
         templateLength = GetLength(text);
+        templateAddress = APTR.Null;
         var templateBytes = templateLength + 1;
         if (buffer.IsNull || capacity < templateBytes ||
             buffer.Raw > uint.MaxValue - capacity ||
             !platform.IsMapped(buffer, capacity))
             return false;
-        Write(ref platform, buffer, text, templateLength);
+        templateAddress = ResolveTemplate(ref platform, buffer, text, templateLength);
         return true;
     }
 
@@ -225,20 +248,23 @@ internal static class ReadArgsCommandSupport
 #endif
     }
 
-    private static void Write<TPlatform>(
+    private static APTR ResolveTemplate<TPlatform>(
         ref TPlatform platform, APTR buffer, TemplateText text, uint length)
         where TPlatform : struct, IShellPlatform
     {
 #if COPPEROS_NATIVE_SHELL
         var address = CString.ToUInt32(text);
         if (address != 0)
-            platform.Copy(APTR.FromPointer(address + sizeof(ushort)), buffer, length + 1);
+            return APTR.FromPointer(address + sizeof(ushort));
 #else
-        if (text is null) return;
-        for (var index = 0; index < (int)length; index++)
-            platform.WriteUInt8(buffer, index, (byte)text[index + sizeof(ushort)]);
-        platform.WriteUInt8(buffer, (int)length, 0);
+        if (text is not null)
+        {
+            for (var index = 0; index < (int)length; index++)
+                platform.WriteUInt8(buffer, index, (byte)text[index + sizeof(ushort)]);
+            platform.WriteUInt8(buffer, (int)length, 0);
+        }
 #endif
+        return buffer;
     }
 
 #if !COPPEROS_NATIVE_SHELL

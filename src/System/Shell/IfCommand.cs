@@ -33,16 +33,9 @@ public static class IfCommand
             !platform.IsMapped(rightBuffer, rightCapacity))
             return (int)ShellCommandResult.Fail;
 
-        if (!ReadArgsCommandSupport.Prepare(ref platform, tokenBuffer,
-                tokenCapacity, ReadArgsCommandTemplate.If,
-                IfReadArgsResultRecord.Size,
-                out var resultArray, out var templateLength))
-            return (int)ShellCommandResult.Error;
-
-        if (!platform.TryReadArgs(invocation.ArgumentText,
-                invocation.ArgumentLength, tokenBuffer, templateLength,
-                resultArray, IfReadArgsResultRecord.Size,
-                out var rdArgs) || rdArgs.IsNull)
+        if (!ReadArgsCommandSupport.TryRead(ref platform, in invocation,
+                tokenBuffer, tokenCapacity, ReadArgsCommandTemplate.If,
+                IfReadArgsResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
 
         if (!IfReadArgsResultRecordCodec.TryRead(ref platform,

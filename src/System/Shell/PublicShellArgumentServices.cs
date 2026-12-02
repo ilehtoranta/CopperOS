@@ -162,7 +162,7 @@ internal static class PublicShellArgumentVectors
         [M68kRegister(M68kRegister.D1)] uint type, [M68kRegister(M68kRegister.D2)] APTR value);
     [AmigaLvo(DosLvo.ReadArgs)] [return: M68kRegister(M68kRegister.D0)]
     internal static extern APTR ReadArgs([M68kRegister(M68kRegister.A6)] APTR dos,
-        [M68kRegister(M68kRegister.D1)] APTR template, [M68kRegister(M68kRegister.D2)] APTR results,
+        [M68kRegister(M68kRegister.D1)] CONST_STRPTR template, [M68kRegister(M68kRegister.D2)] APTR results,
         [M68kRegister(M68kRegister.D3)] APTR arguments);
     [AmigaLvo(DosLvo.FreeArgs)]
     internal static extern void FreeArgs([M68kRegister(M68kRegister.A6)] APTR dos,

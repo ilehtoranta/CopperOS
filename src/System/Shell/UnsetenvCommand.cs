@@ -23,16 +23,9 @@ public static class UnsetenvCommand
             !platform.IsMapped(optionBuffer, optionCapacity))
             return (int)ShellCommandResult.Fail;
 
-        if (!ReadArgsCommandSupport.Prepare(ref platform, nameBuffer,
-                nameCapacity, ReadArgsCommandTemplate.UnsetenvOptional,
-                UnsetenvReadArgsResultRecord.Size,
-                out var resultArray, out var templateLength))
-            return (int)ShellCommandResult.Error;
-
-        if (!platform.TryReadArgs(invocation.ArgumentText,
-                invocation.ArgumentLength, nameBuffer, templateLength,
-                resultArray, UnsetenvReadArgsResultRecord.Size,
-                out var rdArgs) || rdArgs.IsNull)
+        if (!ReadArgsCommandSupport.TryRead(ref platform, in invocation,
+                nameBuffer, nameCapacity, ReadArgsCommandTemplate.UnsetenvOptional,
+                UnsetenvReadArgsResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
 
         if (!UnsetenvReadArgsResultRecordCodec.TryRead(ref platform,

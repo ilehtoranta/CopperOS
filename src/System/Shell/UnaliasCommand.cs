@@ -25,16 +25,9 @@ public static class UnaliasCommand
             !platform.IsMapped(stableNameBuffer, stableNameCapacity))
             return (int)ShellCommandResult.Fail;
 
-        if (!ReadArgsCommandSupport.Prepare(ref platform, tokenBuffer,
-                tokenCapacity, ReadArgsCommandTemplate.Unalias,
-                ReadArgsPointerResultRecord.Size,
-                out var resultArray, out var templateLength))
-            return (int)ShellCommandResult.Error;
-
-        if (!platform.TryReadArgs(invocation.ArgumentText,
-                invocation.ArgumentLength, tokenBuffer, templateLength,
-                resultArray, ReadArgsPointerResultRecord.Size,
-                out var rdArgs) || rdArgs.IsNull)
+        if (!ReadArgsCommandSupport.TryRead(ref platform, in invocation,
+                tokenBuffer, tokenCapacity, ReadArgsCommandTemplate.Unalias,
+                ReadArgsPointerResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
 
         if (!ReadArgsPointerResultRecordCodec.TryRead(ref platform,

@@ -18,16 +18,9 @@ public static class ShellControlCommand
         if (invocation.Cli.IsNull || tokenBuffer.IsNull || tokenCapacity == 0)
             return (int)ShellCommandResult.Fail;
 
-        if (!ReadArgsCommandSupport.Prepare(ref platform, tokenBuffer,
-                tokenCapacity, ReadArgsCommandTemplate.Empty,
-                EmptyReadArgsResultRecord.Size,
-                out var resultArray, out var templateLength))
-            return (int)ShellCommandResult.Error;
-
-        if (!platform.TryReadArgs(invocation.ArgumentText,
-                invocation.ArgumentLength, tokenBuffer, templateLength,
-                resultArray, EmptyReadArgsResultRecord.Size,
-                out var rdArgs) || rdArgs.IsNull)
+        if (!ReadArgsCommandSupport.TryRead(ref platform, in invocation,
+                tokenBuffer, tokenCapacity, ReadArgsCommandTemplate.Empty,
+                EmptyReadArgsResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
         platform.FreeArgs(rdArgs);
 

@@ -31,11 +31,11 @@ public static class CdCommand
         if (!ReadArgsCommandSupport.Prepare(ref platform, tokenBuffer,
                 tokenCapacity, ReadArgsCommandTemplate.Dir,
                 ReadArgsPointerResultRecord.Size,
-                out var resultArray, out var templateLength))
+                out var resultArray, out var templateAddress, out var templateLength))
             return (int)ShellCommandResult.Error;
 
         if (!platform.TryReadArgs(invocation.ArgumentText,
-                invocation.ArgumentLength, tokenBuffer, templateLength,
+                invocation.ArgumentLength, templateAddress, templateLength,
                 resultArray, ReadArgsPointerResultRecord.Size,
                 out var rdArgs) || rdArgs.IsNull)
             return (int)ShellCommandResult.Fail;

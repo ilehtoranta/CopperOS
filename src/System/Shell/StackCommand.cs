@@ -22,16 +22,9 @@ public static class StackCommand
         if (invocation.Cli.IsNull || tokenBuffer.IsNull || tokenCapacity == 0)
             return (int)ShellCommandResult.Fail;
 
-        if (!ReadArgsCommandSupport.Prepare(ref platform, tokenBuffer,
-                tokenCapacity, ReadArgsCommandTemplate.Stack,
-                StackReadArgsResultRecord.Size,
-                out var resultArray, out var templateLength))
-            return (int)ShellCommandResult.Error;
-
-        if (!platform.TryReadArgs(invocation.ArgumentText,
-                invocation.ArgumentLength, tokenBuffer, templateLength,
-                resultArray, StackReadArgsResultRecord.Size,
-                out var rdArgs) || rdArgs.IsNull)
+        if (!ReadArgsCommandSupport.TryRead(ref platform, in invocation,
+                tokenBuffer, tokenCapacity, ReadArgsCommandTemplate.Stack,
+                StackReadArgsResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
 
         if (!StackReadArgsResultRecordCodec.TryRead(ref platform,

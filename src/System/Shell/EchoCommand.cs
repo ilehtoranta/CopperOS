@@ -96,10 +96,10 @@ public static class EchoCommand
                 !platform.IsMapped(source, sourceLength))))
             return (int)ShellCommandResult.Fail;
 
-        if (!ReadArgsCommandSupport.TryWriteTemplate(ref platform, tokenBuffer,
+        if (!ReadArgsCommandSupport.TryPrepareTemplate(ref platform, tokenBuffer,
                 tokenCapacity, ReadArgsCommandTemplate.Echo,
-                out var templateLength) ||
-            !platform.TryReadArgs(source, sourceLength, tokenBuffer,
+                out var templateAddress, out var templateLength) ||
+            !platform.TryReadArgs(source, sourceLength, templateAddress,
                 templateLength, messageBuffer, EchoReadArgsResultRecord.Size,
                 out var rdArgs))
             return (int)ShellCommandResult.Error;

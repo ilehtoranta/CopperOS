@@ -25,16 +25,9 @@ public static class UnsetCommand
             !platform.IsMapped(checkBuffer, checkCapacity))
             return (int)ShellCommandResult.Fail;
 
-        if (!ReadArgsCommandSupport.Prepare(ref platform, nameBuffer,
-                nameCapacity, ReadArgsCommandTemplate.UnsetOptional,
-                ReadArgsPointerResultRecord.Size,
-                out var resultArray, out var templateLength))
-            return (int)ShellCommandResult.Error;
-
-        if (!platform.TryReadArgs(invocation.ArgumentText,
-                invocation.ArgumentLength, nameBuffer, templateLength,
-                resultArray, ReadArgsPointerResultRecord.Size,
-                out var rdArgs) || rdArgs.IsNull)
+        if (!ReadArgsCommandSupport.TryRead(ref platform, in invocation,
+                nameBuffer, nameCapacity, ReadArgsCommandTemplate.UnsetOptional,
+                ReadArgsPointerResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
 
         if (!ReadArgsPointerResultRecordCodec.TryRead(ref platform,

@@ -25,16 +25,9 @@ public static class SetCommand
             !platform.IsMapped(valueBuffer, valueCapacity))
             return (int)ShellCommandResult.Fail;
 
-        if (!ReadArgsCommandSupport.Prepare(ref platform, nameBuffer,
-                nameCapacity, ReadArgsCommandTemplate.SetOptional,
-                NameAndValueReadArgsResultRecord.Size,
-                out var resultArray, out var templateLength))
-            return (int)ShellCommandResult.Error;
-
-        if (!platform.TryReadArgs(invocation.ArgumentText,
-                invocation.ArgumentLength, nameBuffer, templateLength,
-                resultArray, NameAndValueReadArgsResultRecord.Size,
-                out var rdArgs) || rdArgs.IsNull)
+        if (!ReadArgsCommandSupport.TryRead(ref platform, in invocation,
+                nameBuffer, nameCapacity, ReadArgsCommandTemplate.SetOptional,
+                NameAndValueReadArgsResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
 
         if (!NameAndValueReadArgsResultRecordCodec.TryRead(ref platform,
