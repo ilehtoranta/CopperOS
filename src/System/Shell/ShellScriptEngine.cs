@@ -698,29 +698,13 @@ public static partial class ShellScriptEngine
         if (workspace._aliasExpansion.IsEnabled && commandLength != 0)
         {
             ref readonly var aliasWorkspace = ref workspace._aliasExpansion;
-            if (!platform.TryExpandScriptAlias(
-                    state.Cli,
-                    commandSource,
-                    commandLength,
-                    aliasWorkspace.Line,
-                    aliasWorkspace.Capacity,
-                out var expanded,
-                out var expandedLength) ||
-                expanded > 1 ||
-                (expanded == 0 && expandedLength != 0) ||
-                expandedLength >= aliasWorkspace.Capacity ||
-                (expanded != 0 &&
-                 !platform.IsMapped(aliasWorkspace.Line, expandedLength)))
+            if (!TryExpandCommandAlias(ref platform, state.Cli, in aliasWorkspace,
+                    ref commandSource, ref commandLength, out var expanded))
             {
                 return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.PlatformFailure,
                     ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
             }
-            if (expanded != 0)
-            {
-                commandSource = aliasWorkspace.Line;
-                commandLength = expandedLength;
-            }
-            else if (state.ScriptKeyTemplateLength != 0)
+            if (!expanded && state.ScriptKeyTemplateLength != 0)
             {
                 if (commandLength >= aliasWorkspace.Capacity)
                 {
@@ -847,63 +831,12 @@ public static partial class ShellScriptEngine
             // error. No executable path exists to pass to the launch boundary.
             commandResult = (int)ShellCommandResult.Error;
         }
-        else if (command == ShellInternalCommand.Unknown)
-        {
-            var externalCommand = new ShellScriptCommandInvocation
-            {
-                Line = commandSource,
-                LineLength = commandLength,
-                CommandName = workspace.CommandName,
-                CommandNameLength = commandNameLength,
-                Arguments = new ShellScriptTextSlice(
-                    cursor.Position < commandLength
-                        ? APTR.FromPointer(commandSource.Raw + cursor.Position)
-                        : APTR.Null,
-                    commandLength - cursor.Position),
-            };
-            platformSuccess = platform.TryExecuteScriptCommand(
-                    state.Cli,
-                    frame,
-                    in externalCommand,
-                    in lookup,
-                    redirectionHandles.Input,
-                    redirectionHandles.Output,
-                    redirectionHandles.Error,
-                    out commandResult,
-                    out pendingContinuation);
-        }
         else
         {
-            var argumentText = commandSource;
-            uint argumentLength = commandLength;
-            if (cursor.Position <= commandLength)
-            {
-                argumentText = commandLength == cursor.Position
-                    ? APTR.Null
-                    : APTR.FromPointer(commandSource.Raw + cursor.Position);
-                argumentLength = commandLength - cursor.Position;
-            }
-
-            var invocation = new CommandInvocation(
-                argumentText,
-                argumentLength,
-                APTR.Null,
-                APTR.Null,
-                redirectionHandles.Input,
-                redirectionHandles.Output,
-                redirectionHandles.Error,
-                state.CurrentDirectory,
-                state.Cli,
-                0,
-                0,
-                APTR.Null,
-                deferRunRedirection ? redirectionHandles.Owned : 0,
-                builtinErrorOutput);
-            commandResult = ShellCommandDispatcher.Dispatch(
-                ref platform,
-                in invocation,
-                command,
-                in workspace._commandWorkspace);
+            platformSuccess = TryDispatchScriptCommand(ref platform, frame, in state,
+                in workspace, in cursor, commandNameLength, command, in lookup,
+                in redirectionHandles, deferRunRedirection ? redirectionHandles.Owned : 0,
+                builtinErrorOutput, out commandResult, out pendingContinuation);
             if (deferRunRedirection && command == ShellInternalCommand.Run &&
                 commandResult == (int)ShellCommandResult.Ok)
                 redirectionHandles.Owned = 0;
@@ -1477,19 +1410,9 @@ public static partial class ShellScriptEngine
 		TrimCommandStart(ref platform, ref commandSource, ref commandLength);
 		ref readonly var aliasWorkspace = ref workspace._aliasExpansion;
 		if (!aliasWorkspace.IsEnabled || !workspace._redirection.IsEnabled ||
-			!platform.TryExpandScriptAlias(state.Cli, commandSource,
-				commandLength, aliasWorkspace.Line, aliasWorkspace.Capacity,
-				out var expanded, out var expandedLength) || expanded > 1 ||
-			(expanded == 0 && expandedLength != 0) ||
-			expandedLength >= aliasWorkspace.Capacity ||
-			(expanded != 0 && !platform.IsMapped(aliasWorkspace.Line,
-				expandedLength)))
+			!TryExpandCommandAlias(ref platform, state.Cli, in aliasWorkspace,
+				ref commandSource, ref commandLength, out _))
 			return ShellScriptPromptProgress.Failed;
-		if (expanded != 0)
-		{
-			commandSource = aliasWorkspace.Line;
-			commandLength = expandedLength;
-		}
 		if (!ExpandVariables(ref platform, state.Cli, in workspace, ref commandSource, ref commandLength))
 			return ShellScriptPromptProgress.Failed;
 		if (!ShellRedirectionParser.Parse(ref platform, commandSource,
@@ -1541,40 +1464,9 @@ public static partial class ShellScriptEngine
 			platform.TryCloseScriptRedirection(state.Cli, captureOutput);
 			return ShellScriptPromptProgress.Failed;
 		}
-		var platformSuccess = true;
-		var continuation = APTR.Null;
-		if (command == ShellInternalCommand.Unknown)
-		{
-			var invocation = new ShellScriptCommandInvocation
-			{
-				Line = commandSource,
-				LineLength = commandLength,
-				CommandName = workspace.CommandName,
-				CommandNameLength = commandNameLength,
-				Arguments = new ShellScriptTextSlice(
-					cursor.Position < commandLength
-						? APTR.FromPointer(commandSource.Raw +
-							cursor.Position)
-						: APTR.Null,
-					commandLength - cursor.Position),
-			};
-			platformSuccess = platform.TryExecuteScriptCommand(state.Cli,
-				frame, in invocation, in lookup, handles.Input, handles.Output,
-				handles.Error, out commandResult, out continuation);
-		}
-		else
-		{
-			var argumentText = cursor.Position < commandLength
-				? APTR.FromPointer(commandSource.Raw + cursor.Position)
-				: APTR.Null;
-			var argumentLength = commandLength - cursor.Position;
-			var invocation = new CommandInvocation(argumentText,
-				argumentLength, APTR.Null, APTR.Null, handles.Input,
-				handles.Output, handles.Error, state.CurrentDirectory,
-				state.Cli, 0, 0);
-			commandResult = ShellCommandDispatcher.Dispatch(ref platform,
-				in invocation, command, in workspace._commandWorkspace);
-		}
+		var platformSuccess = TryDispatchScriptCommand(ref platform, frame, in state,
+			in workspace, in cursor, commandNameLength, command, in lookup, in handles,
+			0, handles.Output, out commandResult, out var continuation);
 		var diagnostics = default(ShellCommandDiagnostics);
 		var diagnosticsCaptured = continuation.IsNull &&
 			platform.TryCaptureCommandDiagnostics(state.Cli,
@@ -1704,6 +1596,39 @@ public static partial class ShellScriptEngine
         ShellScriptStepStatus.Malformed or ShellScriptStepStatus.CommandSyntaxError or ShellScriptStepStatus.UnsupportedOperator or
         ShellScriptStepStatus.Interrupted or ShellScriptStepStatus.Terminated;
 
+    private static bool TryDispatchScriptCommand<TPlatform>(ref TPlatform platform, APTR frame,
+        in ShellScriptFrameState state, in ShellScriptStepWorkspace workspace,
+        in ShellTextCursor cursor, uint nameLength, ShellInternalCommand command,
+        in ShellScriptLookupResult lookup, in ShellRedirectionHandles handles,
+        uint ownedStreams, BPTR diagnosticOutput, out int result, out APTR continuation)
+        where TPlatform : struct, IShellPlatform, IShellScriptPlatform
+    {
+        // The lexer leaves Position within the line, including its end.
+        var argumentLength = cursor.Length - cursor.Position;
+        var argumentText = argumentLength == 0
+            ? APTR.Null
+            : APTR.FromPointer(cursor.Source.Raw + cursor.Position);
+        if (command == ShellInternalCommand.Unknown)
+        {
+            ShellScriptCommandInvocation external;
+            external.Line = cursor.Source;
+            external.LineLength = cursor.Length;
+            external.CommandName = workspace.CommandName;
+            external.CommandNameLength = nameLength;
+            external.Arguments = new ShellScriptTextSlice(argumentText, argumentLength);
+            return platform.TryExecuteScriptCommand(state.Cli, frame, in external, in lookup,
+                handles.Input, handles.Output, handles.Error, out result, out continuation);
+        }
+
+        var invocation = new CommandInvocation(argumentText, argumentLength, APTR.Null, APTR.Null,
+            handles.Input, handles.Output, handles.Error, state.CurrentDirectory, state.Cli,
+            0, 0, APTR.Null, ownedStreams, diagnosticOutput);
+        result = ShellCommandDispatcher.Dispatch(ref platform, in invocation, command,
+            in workspace._commandWorkspace);
+        continuation = APTR.Null;
+        return true;
+    }
+
     private static bool TryLookupCommand<TPlatform>(ref TPlatform platform, APTR cli,
         APTR name, uint nameLength, in ShellScriptLookupWorkspace workspace,
         out ShellScriptLookupResult lookup)
@@ -1776,6 +1701,29 @@ public static partial class ShellScriptEngine
     {
         while (length != 0 && platform.ReadUInt8(source) is (byte)' ' or (byte)'\t')
         { source = APTR.FromPointer(source.Raw + 1); length--; }
+    }
+
+    private static bool TryExpandCommandAlias<TPlatform>(ref TPlatform platform, APTR cli,
+        in ShellScriptAliasWorkspace workspace, ref APTR source, ref uint length, out bool expanded)
+        where TPlatform : struct, IShellPlatform, IShellScriptPlatform
+    {
+        expanded = false;
+        if (!platform.TryExpandScriptAlias(cli, source, length, workspace.Line, workspace.Capacity,
+                out var didExpand, out var expandedLength) ||
+            didExpand > 1 || (didExpand == 0 && expandedLength != 0) ||
+            expandedLength >= workspace.Capacity ||
+            (didExpand != 0 && !platform.IsMapped(workspace.Line, expandedLength)))
+        {
+            return false;
+        }
+
+        expanded = didExpand != 0;
+        if (expanded)
+        {
+            source = workspace.Line;
+            length = expandedLength;
+        }
+        return true;
     }
 
     private static bool ExpandVariables<TPlatform>(ref TPlatform platform, APTR cli,
