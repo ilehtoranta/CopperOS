@@ -43,20 +43,6 @@ internal static class PublicShellNewProcessCore
             goto finish;
         }
         var entry = APTR.ExportAddress("copperos.shell.new-process");
-        var windowName = window;
-        var actualWindowLength = windowLength;
-        if (window.IsNull)
-        {
-            windowName = Text("CON:0/0/640/200/CopperOS Shell/CLOSE");
-            actualWindowLength = Length(windowName);
-        }
-        var startupName = from;
-        var actualFromLength = fromLength;
-        if (from.IsNull)
-        {
-            startupName = Text("S:Shell-Startup");
-            actualFromLength = Length(startupName);
-        }
         var message = Allocate(MessageBytes);
         if (message.IsNull)
         {
@@ -73,7 +59,9 @@ internal static class PublicShellNewProcessCore
             failure = (DOS.Error)PublicShellFileServices.GetError(dos);
             goto freeMessage;
         }
-        var input = PublicShellFileServices.OpenInput(dos, windowName, actualWindowLength);
+        var input = window.IsNull
+            ? OpenDefaultInput(dos, "CON:0/0/640/200/CopperOS Shell/CLOSE")
+            : PublicShellFileServices.OpenInput(dos, window, windowLength);
         if (input.IsNull)
         {
             failure = (DOS.Error)PublicShellFileServices.GetError(dos);
@@ -91,7 +79,8 @@ internal static class PublicShellNewProcessCore
         }
         // A missing startup file leaves the new Shell interactive, as with
         // the conventional optional S:Shell-Startup file.
-        var startup = PublicShellFileServices.OpenInput(dos, startupName, actualFromLength);
+        var startup = from.IsNull ? OpenDefaultInput(dos, "S:Shell-Startup")
+            : PublicShellFileServices.OpenInput(dos, from, fromLength);
         PublicShellBackgroundCore.ChildLaunch launch;
         launch.Cli = cli;
         launch.Task = task;
@@ -196,6 +185,6 @@ internal static class PublicShellNewProcessCore
     private static void Free(APTR address, uint bytes)
     { if (address.IsNotNull) ShellExecMemory.Free(address, bytes); }
     private static APTR Text(CString value) => APTR.FromPointer(CString.ToUInt32(value));
-    private static uint Length(APTR text)
-    { uint length = 0; while (APTR.ReadUInt8(text, (int)length) != 0) length++; return length; }
+    private static BPTR OpenDefaultInput(APTR dos, CString name) =>
+        PublicShellFileVectors.Open(dos, Text(name), (int)DOS.FileMode.OldFile);
 }
