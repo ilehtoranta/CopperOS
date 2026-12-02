@@ -644,6 +644,8 @@ public sealed class ShellScriptEngineTests
     [Theory]
     [InlineData("Echo prefix`Echo value`suffix\n", "prefixvaluesuffix\n")]
     [InlineData("Echo \"`Echo 2500000`\"\n", "2500000\n")]
+    [InlineData("Echo \"before;`Echo value`;after\"\n", "before;value;after\n")]
+    [InlineData("Echo left && Echo `Echo right`\n", "left\nright\n")]
     [InlineData("Echo `Echo one`-`Echo two`\n", "one-two\n")]
     [InlineData("Echo before`Echo NOLINE`after\n", "beforeafter\n")]
     [InlineData("Echo *`literal*`\n", "`literal`\n")]
@@ -721,17 +723,20 @@ public sealed class ShellScriptEngineTests
         Assert.Equal("left  alphaomegaright\n", platform.Store.OutputText);
     }
 
-    [Fact]
-    public void Unmatched_backtick_prevents_an_earlier_substitution_from_running()
+    [Theory]
+    [InlineData("Echo `external` `unterminated\n")]
+    [InlineData("Echo left && Echo `unterminated\n")]
+    public void Unmatched_backtick_prevents_an_earlier_command_from_running(string script)
     {
         EchoCommandTests.TestShellPlatform platform = new();
-        platform.Store.ScriptText = "Echo `external` `unterminated\n";
+        platform.Store.ScriptText = script;
         var frame = InitializeFrame(ref platform);
         var workspace = CreatePromptWorkspace();
 
         Assert.Equal(ShellScriptStepStatus.PlatformFailure,
             ShellScriptEngine.Run(ref platform, frame, in workspace, 16).Status);
         Assert.Equal(0, platform.Store.ScriptExecuteCount);
+        Assert.Equal(string.Empty, platform.Store.OutputText);
     }
 
     [Fact]

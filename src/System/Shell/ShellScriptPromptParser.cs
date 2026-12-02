@@ -65,57 +65,48 @@ public static class ShellScriptPromptParser
         uint maximumLength, uint commandLine, out ShellScriptPromptSegment segment)
         where TPlatform : struct, IShellPlatform
     {
-        segment = default;
         if (template.Length > maximumLength ||
             cursor.Position > template.Length ||
             (template.Length != 0 &&
                 (template.Text.IsNull ||
                  template.Text.Raw > uint.MaxValue - template.Length ||
                  !platform.IsMapped(template.Text, template.Length))))
+        {
+            segment = default;
             return false;
+        }
 
         if (cursor.Position == template.Length)
         {
             segment.Kind = ShellScriptPromptSegmentKind.End;
+            segment.Text = APTR.Null;
+            segment.Length = 0;
             segment.Next = cursor;
             return true;
         }
 
         var start = cursor.Position;
-        var current = Read(ref platform, template.Text, start);
-        if (current == (byte)'`')
-        {
-            var commandStart = start + 1;
-            var close = commandStart;
-            while (close < template.Length &&
-                Read(ref platform, template.Text, close) != (byte)'`')
-            {
-                if (commandLine != 0 && Read(ref platform, template.Text, close) == (byte)'*' &&
-                    close + 1 < template.Length) close++;
-                close++;
-            }
-            if (close == template.Length) return false;
-
-            segment.Kind = ShellScriptPromptSegmentKind.Command;
-            segment.Text = At(template.Text, commandStart);
-            segment.Length = close - commandStart;
-            segment.Next.Position = close + 1;
-            return true;
-        }
+        var isCommand = Read(ref platform, template.Text, start) == (byte)'`';
+        if (isCommand) start++;
 
         var end = start;
-        while (end < template.Length &&
-            Read(ref platform, template.Text, end) != (byte)'`')
+        while (end < template.Length)
         {
-            if (commandLine != 0 && Read(ref platform, template.Text, end) == (byte)'*' &&
-                end + 1 < template.Length) end++;
+            var value = Read(ref platform, template.Text, end);
+            if (value == (byte)'`') break;
+            if (commandLine != 0 && value == (byte)'*' && end + 1 < template.Length) end++;
             end++;
         }
 
-        segment.Kind = ShellScriptPromptSegmentKind.Literal;
+        if (isCommand && end == template.Length)
+        {
+            segment = default;
+            return false;
+        }
+        segment.Kind = isCommand ? ShellScriptPromptSegmentKind.Command : ShellScriptPromptSegmentKind.Literal;
         segment.Text = At(template.Text, start);
         segment.Length = end - start;
-        segment.Next.Position = end;
+        segment.Next.Position = isCommand ? end + 1 : end;
         return true;
     }
 
