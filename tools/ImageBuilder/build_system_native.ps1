@@ -160,7 +160,9 @@ foreach ($item in @(
             'SimplifyLoopPhis', 'CompactGuestMemory', 'NarrowOperations', 'EliminateRedundantInitialization',
             'ShareInstructionTails', 'ShareFarTransfers', 'InlineMemoryHelpers', 'ShareArithmeticCores',
             'ElideUnusedRegisterArguments', 'ShareReturnSequences', 'ShareIdenticalMethods',
-            'ReuseIncomingArgumentHomes', 'ClusterInternalCalls', 'InlineSingleUseMethods', 'ForwardReadOnlyAggregateLocals'
+            'ReuseIncomingArgumentHomes', 'ClusterInternalCalls', 'InlineSingleUseMethods', 'ForwardReadOnlyAggregateLocals',
+            'CompactHunkAddresses', 'PlaceHunkPlatformBaseSlots', 'FoldMemoryChecks', 'FoldRepeatedMoveqAfterStore',
+            'InlineFarLeafCalls', 'DuplicateFarCallLeaf', 'RelativeHunkSwitchTables'
         ) -join ','
         $arguments += @('--code-size-passes', $shellSizePasses, '--hunk-compact-relocations', 'on')
         foreach ($symbol in @('copperos.system.shell-entry','copperos.shell.entry','copperos.shell.child','copperos.shell.execute-begin','copperos.shell.execute-poll',
