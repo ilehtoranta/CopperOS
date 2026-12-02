@@ -26,23 +26,6 @@ internal static class PublicShellNewProcessCore
         public fixed byte Directory[256];
     }
 
-    [StructLayout(LayoutKind.Sequential, Pack = 2)]
-    private struct ProcessTags
-    {
-        public TagItem Entry;
-        public TagItem Cli;
-        public TagItem Input;
-        public TagItem Output;
-        public TagItem CloseInput;
-        public TagItem CloseOutput;
-        public TagItem Stack;
-        public TagItem Console;
-        public TagItem Name;
-        public TagItem FreeSegmentList;
-        public TagItem ExitData;
-        public TagItem End;
-    }
-
     public static unsafe bool Start(APTR cli, ShellLaunchKind kind, APTR window,
         uint windowLength, APTR from, uint fromLength, APTR continuation, BPTR currentDirectory)
     {
@@ -144,22 +127,11 @@ internal static class PublicShellNewProcessCore
         packet->Startup = startup;
         packet->Stack = defaultStack;
         packet->Owner = owner;
-        ProcessTags tags = default;
-        tags.Entry = image.IsNull ? TagItem.Create((uint)DosNewProcessTag.Entry, entry.Raw) :
-            TagItem.Create((uint)DosNewProcessTag.SegmentList, image.Raw);
-        tags.Cli = TagItem.Create((uint)DosNewProcessTag.Cli, 1);
-        tags.Input = TagItem.Create((uint)DosNewProcessTag.Input, input.Raw);
-        tags.Output = TagItem.Create((uint)DosNewProcessTag.Output, output.Raw);
-        tags.CloseInput = TagItem.Create((uint)DosNewProcessTag.CloseInput, 1);
-        tags.CloseOutput = TagItem.Create((uint)DosNewProcessTag.CloseOutput, 1);
-        tags.Stack = TagItem.Create((uint)DosNewProcessTag.StackSize,
-            defaultStack > ShellStack ? unchecked((uint)defaultStack) : ShellStack);
-        tags.Console = TagItem.Create((uint)DosNewProcessTag.ConsoleTask, handler.Raw);
-        tags.Name = TagItem.Create((uint)DosNewProcessTag.Name, owner.IsNull
-            ? Text("CopperOS child Shell").Raw : PublicShellContinuationCore.TaskName(owner).Raw);
-        tags.FreeSegmentList = TagItem.Create(image.IsNull ? (uint)UtilityTag.Ignore : (uint)DosNewProcessTag.FreeSegmentList, 1);
-        tags.ExitData = TagItem.Create(image.IsNull ? (uint)UtilityTag.Ignore : (uint)DosNewProcessTag.ExitData, PublicShellWorkerStartup.NewShell);
-        var child = PublicShellBackgroundCore.CreateChild(dos, TagItem.AddressOf(ref tags.Entry), childDirectory, out failure);
+        var child = PublicShellBackgroundCore.CreateChild(dos, entry, image, input, output,
+            closeStreams: true, defaultStack > ShellStack ? unchecked((uint)defaultStack) : ShellStack,
+            owner.IsNull ? Text("CopperOS child Shell") : PublicShellContinuationCore.TaskName(owner),
+            PublicShellWorkerStartup.NewShell, (uint)DosNewProcessTag.ConsoleTask, handler.Raw,
+            childDirectory, out failure);
         if (child.IsNull) goto releaseContinuation;
         if (owner.IsNotNull) PublicShellTaskIdentity.Attach(child, reservation);
         global::Amiga.Exec.PutMsg(APTR.FromPointer((uint)&((Process*)child.Raw)->MessagePort), message);

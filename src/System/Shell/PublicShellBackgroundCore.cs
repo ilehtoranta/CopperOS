@@ -40,7 +40,7 @@ internal static class PublicShellBackgroundCore
         public TagItem Name;
         public TagItem FreeSegmentList;
         public TagItem ExitData;
-        public TagItem Priority;
+        public TagItem Option;
         public TagItem End;
     }
 
@@ -201,22 +201,12 @@ internal static class PublicShellBackgroundCore
         }
         startup->Owner = owner;
         startup->DirectoryOffset = hasDirectory ? directoryOffset : 0;
-        ProcessTags tags = default;
-        tags.Entry = image.IsNull ? TagItem.Create((uint)DosNewProcessTag.Entry, entry.Raw) :
-            TagItem.Create((uint)DosNewProcessTag.SegmentList, image.Raw);
-        tags.Cli = TagItem.Create((uint)DosNewProcessTag.Cli, 1);
-        tags.Input = TagItem.Create(launchInput.IsNotNull ? (uint)DosNewProcessTag.Input : (uint)UtilityTag.Ignore, launchInput.Raw);
-        tags.CloseInput.Tag = launchInput.IsNotNull ? (uint)DosNewProcessTag.CloseInput : (uint)UtilityTag.Ignore;
-        tags.Output = TagItem.Create(launchOutput.IsNotNull ? (uint)DosNewProcessTag.Output : (uint)UtilityTag.Ignore, launchOutput.Raw);
-        tags.CloseOutput.Tag = launchOutput.IsNotNull ? (uint)DosNewProcessTag.CloseOutput : (uint)UtilityTag.Ignore;
-        tags.Stack = TagItem.Create((uint)DosNewProcessTag.StackSize,
-            stackPresent != 0 && stack > StackBytes ? stack : StackBytes);
-        tags.Name = TagItem.Create((uint)DosNewProcessTag.Name, owner.IsNull
-            ? Text("CopperOS background Shell").Raw : PublicShellContinuationCore.TaskName(owner).Raw);
-        tags.FreeSegmentList = TagItem.Create(image.IsNull ? (uint)UtilityTag.Ignore : (uint)DosNewProcessTag.FreeSegmentList, 1);
-        tags.ExitData = TagItem.Create(image.IsNull ? (uint)UtilityTag.Ignore : (uint)DosNewProcessTag.ExitData, PublicShellWorkerStartup.Background);
-        tags.Priority = TagItem.Create(priorityPresent != 0 ? (uint)DosNewProcessTag.Priority : (uint)UtilityTag.Ignore, unchecked((uint)priority));
-        var child = CreateChild(dos, TagItem.AddressOf(ref tags.Entry), childDirectory, out failure);
+        var child = CreateChild(dos, entry, image, launchInput, launchOutput,
+            closeStreams: false, stackPresent != 0 && stack > StackBytes ? stack : StackBytes,
+            owner.IsNull ? Text("CopperOS background Shell") : PublicShellContinuationCore.TaskName(owner),
+            PublicShellWorkerStartup.Background,
+            priorityPresent != 0 ? (uint)DosNewProcessTag.Priority : (uint)UtilityTag.Ignore,
+            unchecked((uint)priority), childDirectory, out failure);
         if (child.IsNull) goto releaseContinuation;
         if (owner.IsNotNull) PublicShellTaskIdentity.Attach(child, reservation);
         var childProcess = (Process*)child.Raw;
@@ -256,12 +246,33 @@ internal static class PublicShellBackgroundCore
         return false;
     }
 
-    internal static APTR CreateChild(APTR dos, APTR tags, BPTR directory, out DOS.Error failure)
+    internal static APTR CreateChild(APTR dos, APTR entry, BPTR image, BPTR input,
+        BPTR output, bool closeStreams, uint stack, APTR name, uint worker,
+        uint option, uint optionData, BPTR directory, out DOS.Error failure)
     {
+        ProcessTags tags;
+        var hasImage = image.IsNotNull;
+        var hasInput = input.IsNotNull;
+        var hasOutput = output.IsNotNull;
+        var close = closeStreams ? 1u : 0u;
+        tags.Entry = hasImage ? TagItem.Create((uint)DosNewProcessTag.SegmentList, image.Raw) :
+            TagItem.Create((uint)DosNewProcessTag.Entry, entry.Raw);
+        tags.Cli = TagItem.Create((uint)DosNewProcessTag.Cli, 1);
+        tags.Input = TagItem.Create(hasInput ? (uint)DosNewProcessTag.Input : (uint)UtilityTag.Ignore, input.Raw);
+        tags.CloseInput = TagItem.Create(hasInput ? (uint)DosNewProcessTag.CloseInput : (uint)UtilityTag.Ignore, close);
+        tags.Output = TagItem.Create(hasOutput ? (uint)DosNewProcessTag.Output : (uint)UtilityTag.Ignore, output.Raw);
+        tags.CloseOutput = TagItem.Create(hasOutput ? (uint)DosNewProcessTag.CloseOutput : (uint)UtilityTag.Ignore, close);
+        tags.Stack = TagItem.Create((uint)DosNewProcessTag.StackSize, stack);
+        tags.Name = TagItem.Create((uint)DosNewProcessTag.Name, name.Raw);
+        tags.FreeSegmentList = TagItem.Create(hasImage ? (uint)DosNewProcessTag.FreeSegmentList : (uint)UtilityTag.Ignore, 1);
+        tags.ExitData = TagItem.Create(hasImage ? (uint)DosNewProcessTag.ExitData : (uint)UtilityTag.Ignore, worker);
+        tags.Option = TagItem.Create(option, optionData);
+        tags.End = default;
+
         // DOS duplicates the selected directory. The temporary lock stays ours
         // through every CreateNewProc failure point.
         var previous = directory.IsNull ? BPTR.Null : PublicShellPathVectors.CurrentDir(dos, directory);
-        var child = BackgroundDosVectors.CreateNewProc(dos, tags);
+        var child = BackgroundDosVectors.CreateNewProc(dos, TagItem.AddressOf(ref tags.Entry));
         failure = (DOS.Error)PublicShellFileServices.GetError(dos);
         if (directory.IsNotNull)
         {
