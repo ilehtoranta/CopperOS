@@ -1,10 +1,10 @@
-#if COPPEROS_NATIVE_SHELL
 using Amiga;
 
 namespace CopperOS.Shell;
 
 internal static class ShellCString
 {
+#if COPPEROS_NATIVE_SHELL
     // The native DOS memory platform clips a readable range at the end of
     // the address space. A C string must terminate inside the supplied range.
     internal static unsafe int Measure(CONST_STRPTR text, uint capacity)
@@ -20,5 +20,18 @@ internal static class ShellCString
         }
         return -1;
     }
-}
 #endif
+
+    internal static unsafe byte* SkipPrefix(CONST_STRPTR text, CString prefix)
+    {
+        var current = (byte*)text.Raw;
+        if (current == null) return null;
+        var expected = (byte*)CString.ToUInt32(prefix);
+        while (true)
+        {
+            var value = *expected++;
+            if (value == 0) return current;
+            if (*current++ != value) return null;
+        }
+    }
+}

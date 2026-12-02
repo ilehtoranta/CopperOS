@@ -23,24 +23,11 @@ internal static class PublicShellWorkerStartup
         // Match the Shell-owned task identity as well as the private marker so
         // ordinary packet-started Shells retain their own exit data.
         var name = process->Task.Node.Name.Address;
-        var expected = Text("CopperOS child Shell");
-        if (marker == Background) expected = Text("CopperOS background Shell");
-        if (!SameName(name, expected) && !PublicShellTaskIdentity.IsReservedName(name)) return false;
+        var expected = marker == Background ? (CString)"CopperOS background Shell" : (CString)"CopperOS child Shell";
+        var suffix = ShellCString.SkipPrefix(name, expected);
+        if ((suffix == null || *suffix != 0) && !PublicShellTaskIdentity.IsReservedName(name)) return false;
         process->ExitData = 0;
         result = marker == Background ? PublicShellBackgroundCore.Worker() : PublicShellNewProcessCore.Worker();
         return true;
     }
-
-    private static unsafe bool SameName(APTR actual, APTR expected)
-    {
-        if (actual.IsNull) return false;
-        for (var offset = 0; ; offset++)
-        {
-            var value = ((byte*)expected.Raw)[offset];
-            if (((byte*)actual.Raw)[offset] != value) return false;
-            if (value == 0) return true;
-        }
-    }
-
-    private static APTR Text(CString value) => APTR.FromPointer(CString.ToUInt32(value));
 }

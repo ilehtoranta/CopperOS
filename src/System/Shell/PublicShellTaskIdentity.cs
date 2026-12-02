@@ -10,7 +10,9 @@ internal static class PublicShellTaskIdentity
     // both prevents a recycled address from identifying a different child
     // whether the parent detaches first or the child exits first.
     private const string Prefix = "CopperOS-cont-";
-    public const uint NameBytes = 32;
+    private const int PrefixBytes = 14;
+    private const int HexDigits = 8;
+    public const uint NameBytes = PrefixBytes + 2 * HexDigits + 2;
 
     /// <summary>
     /// Reserves a name in caller-owned storage and returns an unattached
@@ -30,16 +32,13 @@ internal static class PublicShellTaskIdentity
         // AllocEntry reports failure with bit 31 set, not only a null pointer.
         if (list.IsNull || (list.Raw & 0x80000000u) != 0) return false;
         var prefix = APTR.FromPointer(CString.ToUInt32(Prefix));
-        var position = 0;
-        while (APTR.ReadUInt8(prefix, position) != 0)
-        {
-            APTR.WriteUInt8(name, position, APTR.ReadUInt8(prefix, position));
-            position++;
-        }
-        WriteHex(name, ref position, owner.Raw);
-        APTR.WriteUInt8(name, position++, (byte)'-');
-        WriteHex(name, ref position, list.Raw);
-        APTR.WriteUInt8(name, position, 0);
+        global::Amiga.Exec.CopyMem(prefix, name, PrefixBytes);
+        var separator = (byte*)name.Raw + PrefixBytes + HexDigits;
+        WriteHex(separator, owner.Raw);
+        *separator = (byte)'-';
+        var end = separator + 1 + HexDigits;
+        WriteHex(end, list.Raw);
+        *end = 0;
         reservation = list;
         return true;
     }
@@ -62,32 +61,31 @@ internal static class PublicShellTaskIdentity
     }
 
     /// <summary>Recognizes the complete reserved-name format on a Shell child.</summary>
-    public static bool IsReservedName(APTR name)
+    public static unsafe bool IsReservedName(APTR name)
     {
-        if (name.IsNull) return false;
-        var prefix = APTR.FromPointer(CString.ToUInt32(Prefix));
-        var position = 0;
-        while (APTR.ReadUInt8(prefix, position) != 0)
-        {
-            if (APTR.ReadUInt8(name, position) != APTR.ReadUInt8(prefix, position)) return false;
-            position++;
-        }
-        for (var index = 0; index < 17; index++)
-        {
-            var value = APTR.ReadUInt8(name, position++);
-            if (index == 8) { if (value != (byte)'-') return false; }
-            else if (!((value >= (byte)'0' && value <= (byte)'9') ||
-                       (value >= (byte)'A' && value <= (byte)'F'))) return false;
-        }
-        return APTR.ReadUInt8(name, position) == 0;
+        var suffix = ShellCString.SkipPrefix(name, Prefix);
+        return suffix != null && IsHexField(suffix) && suffix[HexDigits] == (byte)'-' &&
+            IsHexField(suffix + HexDigits + 1) && suffix[2 * HexDigits + 1] == 0;
     }
 
-    private static void WriteHex(APTR text, ref int position, uint value)
+    private static unsafe bool IsHexField(byte* text)
     {
-        for (var shift = 28; shift >= 0; shift -= 4)
+        for (var i = 0; i < HexDigits; i++)
         {
-            var digit = (value >> shift) & 15;
-            APTR.WriteUInt8(text, position++, (byte)(digit < 10 ? '0' + digit : 'A' + digit - 10));
+            var value = (uint)*text++;
+            if (unchecked(value - (uint)'0') > 9 && unchecked(value - (uint)'A') > 5)
+                return false;
+        }
+        return true;
+    }
+
+    private static unsafe void WriteHex(byte* end, uint value)
+    {
+        for (var i = 0; i < HexDigits; i++)
+        {
+            var digit = value & 15;
+            *--end = (byte)(digit < 10 ? '0' + digit : 'A' + digit - 10);
+            value >>= 4;
         }
     }
 }
