@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Amiga;
 
 namespace CopperOS.Shell;
@@ -98,17 +99,21 @@ public struct ShellRedirectionSpec
     public readonly bool IsEmpty => !HasInput && !HasOutput && !HasError;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+internal struct ShellRedirectionBuffer
+{
+    internal APTR Address;
+    internal uint Capacity;
+}
+
 /// <summary>Caller-owned buffers used while parsing one command line.</summary>
+[StructLayout(LayoutKind.Sequential)]
 public struct ShellRedirectionWorkspace
 {
-    internal APTR _command;
-    internal uint _commandCapacity;
-    internal APTR _inputPath;
-    internal uint _inputCapacity;
-    internal APTR _outputPath;
-    internal uint _outputCapacity;
-    internal APTR _errorPath;
-    internal uint _errorCapacity;
+    internal ShellRedirectionBuffer _command;
+    internal ShellRedirectionBuffer _input;
+    internal ShellRedirectionBuffer _output;
+    internal ShellRedirectionBuffer _error;
 
     public ShellRedirectionWorkspace(
         APTR command,
@@ -133,50 +138,50 @@ public struct ShellRedirectionWorkspace
     public APTR Command
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        readonly get => _command;
-        set => _command = value;
+        readonly get => _command.Address;
+        set => _command.Address = value;
     }
     public uint CommandCapacity
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        readonly get => _commandCapacity;
-        set => _commandCapacity = value;
+        readonly get => _command.Capacity;
+        set => _command.Capacity = value;
     }
     public APTR InputPath
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        readonly get => _inputPath;
-        set => _inputPath = value;
+        readonly get => _input.Address;
+        set => _input.Address = value;
     }
     public uint InputCapacity
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        readonly get => _inputCapacity;
-        set => _inputCapacity = value;
+        readonly get => _input.Capacity;
+        set => _input.Capacity = value;
     }
     public APTR OutputPath
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        readonly get => _outputPath;
-        set => _outputPath = value;
+        readonly get => _output.Address;
+        set => _output.Address = value;
     }
     public uint OutputCapacity
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        readonly get => _outputCapacity;
-        set => _outputCapacity = value;
+        readonly get => _output.Capacity;
+        set => _output.Capacity = value;
     }
     public APTR ErrorPath
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        readonly get => _errorPath;
-        set => _errorPath = value;
+        readonly get => _error.Address;
+        set => _error.Address = value;
     }
     public uint ErrorCapacity
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        readonly get => _errorCapacity;
-        set => _errorCapacity = value;
+        readonly get => _error.Capacity;
+        set => _error.Capacity = value;
     }
 
     public readonly bool IsEnabled => !Command.IsNull && CommandCapacity >= 2;
@@ -231,24 +236,17 @@ public static class ShellRedirectionParser
             !ValidSource(ref platform, source, sourceLength) ||
             !ValidWorkspace(ref platform, in workspace) ||
             (sourceLength != 0 &&
-             (RangesOverlap(source, sourceLength, workspace._command,
-                     workspace._commandCapacity) ||
-              RangesOverlap(source, sourceLength, workspace._inputPath,
-                     workspace._inputCapacity) ||
-              RangesOverlap(source, sourceLength, workspace._outputPath,
-                     workspace._outputCapacity) ||
-              RangesOverlap(source, sourceLength, workspace._errorPath,
-                     workspace._errorCapacity))))
+             (RangesOverlap(source, sourceLength, workspace._command.Address,
+                     workspace._command.Capacity) ||
+              RangesOverlap(source, sourceLength, workspace._input.Address,
+                     workspace._input.Capacity) ||
+              RangesOverlap(source, sourceLength, workspace._output.Address,
+                     workspace._output.Capacity) ||
+              RangesOverlap(source, sourceLength, workspace._error.Address,
+                     workspace._error.Capacity))))
             return false;
 
-        var input = APTR.Null;
-        var output = APTR.Null;
-        var error = APTR.Null;
-        uint inputLength = 0;
-        uint outputLength = 0;
-        uint errorLength = 0;
-        uint outputAppend = 0;
-        uint errorAppend = 0;
+        var parsed = default(ParsedTargets);
         uint errorToOutput = 0;
         var quote = false;
         var position = 0u;
@@ -293,11 +291,11 @@ public static class ShellRedirectionParser
                 (value == ';' && !quote))
             {
                 var remaining = sourceLength - position;
-                var available = workspace._commandCapacity - written;
+                var available = workspace._command.Capacity - written;
                 var count = remaining < available ? remaining : available;
                 if (count != 0)
                     platform.Copy(APTR.FromPointer(source.Raw + position),
-                        APTR.FromPointer(workspace._command.Raw + written), count);
+                        APTR.FromPointer(workspace._command.Address.Raw + written), count);
                 if (count != remaining)
                     return false;
                 written += count;
@@ -322,15 +320,15 @@ public static class ShellRedirectionParser
 
             if (kind == RedirectionKind.None)
             {
-                if (!CopyByte(ref platform, workspace._command,
-                        workspace._commandCapacity, ref written, value))
+                if (!CopyByte(ref platform, workspace._command.Address,
+                        workspace._command.Capacity, ref written, value))
                     return false;
                 position++;
                 if (value == '*')
                 {
                     if (position >= sourceLength ||
-                        !CopyByte(ref platform, workspace._command,
-                            workspace._commandCapacity, ref written,
+                        !CopyByte(ref platform, workspace._command.Address,
+                            workspace._command.Capacity, ref written,
                             platform.ReadUInt8(source, (int)position)))
                         return false;
                     position++;
@@ -338,13 +336,13 @@ public static class ShellRedirectionParser
                 continue;
             }
 
-            if (!PutSeparator(ref platform, workspace._command,
-                    workspace._commandCapacity, ref written))
+            if (!PutSeparator(ref platform, workspace._command.Address,
+                    workspace._command.Capacity, ref written))
                 return false;
             position += operatorLength;
             if (kind == RedirectionKind.ErrorToOutput)
             {
-                if (error.IsNotNull || errorToOutput != 0) return false;
+                if (parsed.Error.Path.IsNotNull || errorToOutput != 0) return false;
                 errorToOutput = 1;
                 continue;
             }
@@ -352,65 +350,57 @@ public static class ShellRedirectionParser
                     platform.ReadUInt8(source, (int)position)))
                 position++;
 
-            APTR path;
-            uint pathCapacity;
-            switch (kind)
+            ref var target = ref parsed.Input;
+            ref readonly var buffer = ref workspace._input;
+            if (kind == RedirectionKind.Output)
             {
-                case RedirectionKind.Input:
-                    if (input.IsNotNull) return false;
-                    path = workspace._inputPath;
-                    pathCapacity = workspace._inputCapacity;
-                    break;
-                case RedirectionKind.Output:
-                    if (output.IsNotNull) return false;
-                    path = workspace._outputPath;
-                    pathCapacity = workspace._outputCapacity;
-                    break;
-                case RedirectionKind.Error:
-                    if (error.IsNotNull || errorToOutput != 0) return false;
-                    path = workspace._errorPath;
-                    pathCapacity = workspace._errorCapacity;
-                    break;
-                default:
-                    return false;
+                target = ref parsed.Output;
+                buffer = ref workspace._output;
+            }
+            else if (kind == RedirectionKind.Error)
+            {
+                if (errorToOutput != 0) return false;
+                target = ref parsed.Error;
+                buffer = ref workspace._error;
             }
 
-            if (!ReadPath(ref platform, source, sourceLength, ref position,
-                    path, pathCapacity, out var pathLength))
+            if (target.Path.IsNotNull || !ReadPath(ref platform, source, sourceLength,
+                    ref position, buffer.Address, buffer.Capacity, out target.Length))
                 return false;
-            switch (kind)
-            {
-                case RedirectionKind.Input:
-                    input = path;
-                    inputLength = pathLength;
-                    break;
-                case RedirectionKind.Output:
-                    output = path;
-                    outputLength = pathLength;
-                    outputAppend = append;
-                    break;
-                default:
-                    error = path;
-                    errorLength = pathLength;
-                    errorAppend = append;
-                    break;
-            }
+            target.Path = buffer.Address;
+            target.Append = append;
         }
 
-        if (quote || !CopyByte(ref platform, workspace._command,
-                workspace._commandCapacity, ref written, 0))
+        if (quote || !CopyByte(ref platform, workspace._command.Address,
+                workspace._command.Capacity, ref written, 0))
             return false;
         commandLength = written - 1;
-        spec.InputPath = input;
-        spec.InputLength = inputLength;
-        spec.OutputPath = output;
-        spec.OutputLength = outputLength;
-        spec.OutputAppend = outputAppend;
-        spec.ErrorPath = error;
-        spec.ErrorLength = errorLength;
-        spec.ErrorAppend = errorAppend;
+        spec.InputPath = parsed.Input.Path;
+        spec.InputLength = parsed.Input.Length;
+        spec.OutputPath = parsed.Output.Path;
+        spec.OutputLength = parsed.Output.Length;
+        spec.OutputAppend = parsed.Output.Append;
+        spec.ErrorPath = parsed.Error.Path;
+        spec.ErrorLength = parsed.Error.Length;
+        spec.ErrorAppend = parsed.Error.Append;
         spec.ErrorToOutput = errorToOutput;
         return true;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ParsedTargets
+    {
+        internal ParsedTarget Input;
+        internal ParsedTarget Output;
+        internal ParsedTarget Error;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ParsedTarget
+    {
+        internal APTR Path;
+        internal uint Length;
+        internal uint Append;
     }
 
     private enum RedirectionKind : byte
@@ -433,9 +423,8 @@ public static class ShellRedirectionParser
         where TPlatform : struct, IAmigaGuestMemory
     {
         pathLength = 0;
-        // A non-null path buffer was checked by ValidWorkspace.
-        if (destination.IsNull || position >= sourceLength ||
-            platform.ReadUInt8(source, (int)position) == ';')
+        // Optional path buffers can be absent, even in a valid workspace.
+        if (destination.IsNull)
             return false;
         var quote = false;
         while (position < sourceLength)
@@ -454,10 +443,11 @@ public static class ShellRedirectionParser
                 if (position >= sourceLength)
                     return false;
                 value = platform.ReadUInt8(source, (int)position++);
-                if (value == 'e' || value == 'E') value = 0x1B;
-                else if (value == 'n' || value == 'N') value = (byte)'\n';
-                else if (value == 'r' || value == 'R') value = (byte)'\r';
-                else if (value == 't' || value == 'T') value = (byte)'\t';
+                var escaped = value | 0x20;
+                if (escaped == 'e') value = 0x1B;
+                else if (escaped == 'n') value = (byte)'\n';
+                else if (escaped == 'r') value = (byte)'\r';
+                else if (escaped == 't') value = (byte)'\t';
             }
             if (pathLength >= destinationCapacity - 1)
                 return false;

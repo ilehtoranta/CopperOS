@@ -13,9 +13,9 @@ public sealed class ShellRedirectionTests
         APTR source = platform.Store.PutAt(16, sourceText);
         ShellRedirectionWorkspace workspace = new(
             new APTR(100), 128,
-            new APTR(260), 64,
-            new APTR(340), 64,
-            new APTR(420), 64);
+            new APTR(260), 6,
+            new APTR(340), 4,
+            new APTR(420), 4);
 
         Assert.True(ShellRedirectionParser.Parse(
             ref platform,
@@ -35,6 +35,42 @@ public sealed class ShellRedirectionTests
             spec.ErrorPath, spec.ErrorLength));
         Assert.Equal((uint)0, spec.OutputAppend);
         Assert.Equal((uint)1, spec.ErrorAppend);
+    }
+
+    [Fact]
+    public void Parser_returns_an_empty_spec_when_a_later_target_exceeds_its_buffer()
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        const string text = "Echo <input >out *>error";
+        var source = platform.Store.PutAt(16, text);
+        var workspace = CreateWorkspace();
+        workspace.ErrorCapacity = 3;
+        var guard = (int)(workspace.ErrorPath.Raw + workspace.ErrorCapacity);
+        platform.Store.Memory[guard] = 0xcc;
+
+        Assert.False(ShellRedirectionParser.Parse(ref platform, source, (uint)text.Length,
+            in workspace, out var spec, out var length));
+        Assert.True(spec.IsEmpty);
+        Assert.Equal(0u, length);
+        Assert.Equal((byte)0xcc, platform.Store.Memory[guard]);
+    }
+
+    [Theory]
+    [InlineData("Echo >*E*n*R*t*Q", "\u001b\n\r\tQ")]
+    [InlineData("Echo >\";quoted\"", ";quoted")]
+    [InlineData("Echo > ;comment", null)]
+    [InlineData("Echo >", null)]
+    public void Parser_handles_escaped_paths_and_missing_targets(string text, string? expected)
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        var source = platform.Store.PutAt(16, text);
+        var workspace = CreateWorkspace();
+        Assert.Equal(expected is not null, ShellRedirectionParser.Parse(ref platform, source,
+            (uint)text.Length, in workspace, out var spec, out _));
+        if (expected is not null)
+            Assert.Equal(expected, platform.Store.ReadText(spec.OutputPath, spec.OutputLength));
+        else
+            Assert.True(spec.IsEmpty);
     }
 
     [Fact]

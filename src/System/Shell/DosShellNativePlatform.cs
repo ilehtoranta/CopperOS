@@ -1050,14 +1050,14 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		workspace._commandWorkspace._fourthCapacity = ScriptSmallCapacity;
 		workspace._commandWorkspace._errorCodes = stored.ErrorCodes;
 		workspace._commandWorkspace._errorCodeCapacity = ScriptErrorCodeCapacity;
-		workspace._redirection._command = stored.RedirectionCommand;
-		workspace._redirection._commandCapacity = ScriptLineCapacity;
-		workspace._redirection._inputPath = stored.RedirectionInput;
-		workspace._redirection._inputCapacity = ScriptSmallCapacity;
-		workspace._redirection._outputPath = stored.RedirectionOutput;
-		workspace._redirection._outputCapacity = ScriptSmallCapacity;
-		workspace._redirection._errorPath = stored.RedirectionError;
-		workspace._redirection._errorCapacity = ScriptSmallCapacity;
+		workspace._redirection._command.Address = stored.RedirectionCommand;
+		workspace._redirection._command.Capacity = ScriptLineCapacity;
+		workspace._redirection._input.Address = stored.RedirectionInput;
+		workspace._redirection._input.Capacity = ScriptSmallCapacity;
+		workspace._redirection._output.Address = stored.RedirectionOutput;
+		workspace._redirection._output.Capacity = ScriptSmallCapacity;
+		workspace._redirection._error.Address = stored.RedirectionError;
+		workspace._redirection._error.Capacity = ScriptSmallCapacity;
 		workspace._aliasExpansion = new ShellScriptAliasWorkspace(stored.AliasLine,
 			ScriptLineCapacity);
 		workspace._lookup = new ShellScriptLookupWorkspace(stored.LookupPath, ScriptSmallCapacity);
