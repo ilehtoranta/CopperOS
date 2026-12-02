@@ -36,32 +36,15 @@ internal static class PublicShellStreamLeaseCore
         var memory = new CopperSharpNativeDosPlatform();
         if (!ValidOptional(ref memory, parent.Input) || !ValidOptional(ref memory, parent.Output) ||
             !ValidOptional(ref memory, parent.Error)) return false;
-        if ((owned & 1) != 0)
-        {
-            leases.Input = New(input);
-            if (leases.Input.IsNull) goto noMemory;
-            created |= 1;
-        }
-        if ((owned & 2) != 0)
-        {
-            leases.Output = New(output);
-            if (leases.Output.IsNull) goto noMemory;
-            created |= 2;
-        }
-        if ((owned & 4) != 0)
-        {
-            leases.Error = New(error);
-            if (leases.Error.IsNull) goto noMemory;
-            created |= 4;
-        }
-        if (leases.Input.IsNull) leases.Input = Find(input, in leases, in parent);
-        if (leases.Output.IsNull) leases.Output = Find(output, in leases, in parent);
-        if (leases.Error.IsNull) leases.Error = Find(error, in leases, in parent);
-        if (!TryRetain(ref memory, leases.Input, in leases, created, 1, ref retained) ||
-            (leases.Output != leases.Input &&
-                !TryRetain(ref memory, leases.Output, in leases, created, 2, ref retained)) ||
-            (leases.Error != leases.Input && leases.Error != leases.Output &&
-                !TryRetain(ref memory, leases.Error, in leases, created, 4, ref retained)))
+        // Establish every owned lease before the first lookup so that a
+        // borrowed handle can share an owned lease in any of the three slots.
+        if (!TryCreate(input, owned, 1, out leases.Input, ref created) ||
+            !TryCreate(output, owned, 2, out leases.Output, ref created) ||
+            !TryCreate(error, owned, 4, out leases.Error, ref created))
+            goto noMemory;
+        if (!TryBorrow(ref memory, input, ref leases.Input, in leases, in parent, 1, ref retained) ||
+            !TryBorrow(ref memory, output, ref leases.Output, in leases, in parent, 2, ref retained) ||
+            !TryBorrow(ref memory, error, ref leases.Error, in leases, in parent, 4, ref retained))
             goto abort;
         failure = DOS.Error.None;
         return true;
@@ -92,15 +75,19 @@ internal static class PublicShellStreamLeaseCore
         if (leases.Input.IsNotNull) ReleaseOne(dos, leases.Input);
     }
 
-    private static unsafe APTR New(BPTR handle)
+    private static unsafe bool TryCreate(BPTR handle, uint owned, uint bit, out APTR lease,
+        ref uint created)
     {
-        var lease = APTR.FromPointer(global::Amiga.Exec.AllocMem(Bytes, global::Amiga.Exec.MemoryFlags.Public));
-        if (lease.IsNull) return lease;
+        lease = APTR.Null;
+        if ((owned & bit) == 0) return true;
+        lease = APTR.FromPointer(global::Amiga.Exec.AllocMem(Bytes, global::Amiga.Exec.MemoryFlags.Public));
+        if (lease.IsNull) return false;
         var record = (StreamLease*)lease.Raw;
         record->References = 1;
         record->Handle = handle;
         record->Marker = Magic;
-        return lease;
+        created |= bit;
+        return true;
     }
 
     private static void FreeNew(APTR lease)
@@ -118,14 +105,6 @@ internal static class PublicShellStreamLeaseCore
             record->Marker == Magic && record->References != 0;
     }
 
-    private static APTR Find(BPTR handle, in ShellStreamLeases first, in ShellStreamLeases second)
-    {
-        if (handle.IsNull) return APTR.Null;
-        var lease = FindIn(handle, in first);
-        if (lease.IsNotNull) return lease;
-        return FindIn(handle, in second);
-    }
-
     private static APTR FindIn(BPTR handle, in ShellStreamLeases leases)
     {
         if (Matches(leases.Input, handle)) return leases.Input;
@@ -137,15 +116,17 @@ internal static class PublicShellStreamLeaseCore
     private static unsafe bool Matches(APTR lease, BPTR handle) =>
         lease.IsNotNull && ((StreamLease*)lease.Raw)->Handle == handle;
 
-    private static bool IsCreated(APTR lease, in ShellStreamLeases leases, uint created) =>
-        ((created & 1) != 0 && lease == leases.Input) ||
-        ((created & 2) != 0 && lease == leases.Output) ||
-        ((created & 4) != 0 && lease == leases.Error);
-
-    private static unsafe bool TryRetain(ref CopperSharpNativeDosPlatform memory, APTR lease,
-        in ShellStreamLeases leases, uint created, uint bit, ref uint retained)
+    private static unsafe bool TryBorrow(ref CopperSharpNativeDosPlatform memory, BPTR handle,
+        ref APTR lease, in ShellStreamLeases leases, in ShellStreamLeases parent, uint bit,
+        ref uint retained)
     {
-        if (lease.IsNull || IsCreated(lease, in leases, created)) return true;
+        if (lease.IsNotNull || handle.IsNull) return true;
+        // A lease already selected for the child is newly owned or was
+        // retained by an earlier slot. Each process holds one reference.
+        lease = FindIn(handle, in leases);
+        if (lease.IsNotNull) return true;
+        lease = FindIn(handle, in parent);
+        if (lease.IsNull) return true;
         var record = (StreamLease*)lease.Raw;
         global::Amiga.Exec.Forbid();
         var valid = IsValid(ref memory, lease) && record->References != uint.MaxValue;
