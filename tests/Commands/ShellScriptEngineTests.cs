@@ -497,6 +497,8 @@ public sealed class ShellScriptEngineTests
     [InlineData("Run >\"launch file\" Echo \"a*b\" >\"child file\"\n", "Echo \"a*b\" >\"child file\"", 2u, 1)]
     [InlineData("Run <input >launcher *>errors Echo child >>child\n", "Echo child >>child", 7u, 3)]
     [InlineData("Run >launcher *<> Echo child *>errors\n", "Echo child *>errors", 2u, 1)]
+    [InlineData("\"rU\" >launcher Echo child >child\n", "Echo child >child", 2u, 1)]
+    [InlineData("R*uN >launcher Echo child >child\n", "Echo child >child", 2u, 1)]
     public void Run_transfers_leading_redirections_and_preserves_child_redirections(
         string line, string child, uint owned, int opens)
     {
@@ -511,6 +513,40 @@ public sealed class ShellScriptEngineTests
         Assert.Equal(owned, platform.Store.RunOwnedStreams);
         Assert.Equal(opens, platform.Store.RedirectionOpenCount);
         Assert.Equal(0, platform.Store.RedirectionCloseCount);
+    }
+
+    [Fact]
+    public void Run_accepts_whitespace_added_by_alias_expansion()
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        platform.Store.ScriptText = "background\n";
+        platform.Store.ScriptAliasReplacement = " \trU >launcher Echo child >child";
+        var frame = InitializeFrame(ref platform);
+        var workspace = CreatePromptWorkspace();
+
+        Assert.Equal(ShellScriptStepStatus.Executed,
+            ShellScriptEngine.Step(ref platform, frame, in workspace, out var result));
+        Assert.Equal(ShellInternalCommand.Run, result.Command);
+        Assert.Equal("Echo child >child", platform.Store.RunCommand.Trim());
+        Assert.Equal(1, platform.Store.RedirectionOpenCount);
+    }
+
+    [Fact]
+    public void Disabled_run_leaves_redirection_with_the_external_lookup()
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        platform.Store.ScriptText = "Run Echo child >target\n";
+        platform.Store.ScriptLookupKind = ShellScriptLookupKind.Resident;
+        var frame = InitializeFrame(ref platform);
+        var workspace = CreateDiagnosticWorkspace();
+        Assert.True(platform.TrySetInternalCommandEnabled(new APTR(8), (uint)ShellInternalCommand.Run, 0));
+
+        Assert.Equal(ShellScriptStepStatus.Executed,
+            ShellScriptEngine.Step(ref platform, frame, in workspace, out var result));
+        Assert.Equal(ShellInternalCommand.Unknown, result.Command);
+        Assert.Equal("Run", platform.Store.LastScriptLookupName);
+        Assert.Equal(1, platform.Store.RedirectionOpenCount);
+        Assert.Equal(1, platform.Store.RedirectionCloseCount);
     }
 
     [Fact]

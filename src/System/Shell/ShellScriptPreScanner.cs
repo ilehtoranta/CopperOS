@@ -127,10 +127,10 @@ public static class ShellScriptPreScanner
         in ShellScriptStepWorkspace workspace) where TPlatform : struct, IShellPlatform =>
         workspace.Line.IsNotNull && workspace.LineCapacity >= 2 &&
         workspace.CommandName.IsNotNull && workspace.CommandNameCapacity >= 2 &&
-        workspace.CommandWorkspace.Token.IsNotNull &&
-        workspace.CommandWorkspace.TokenCapacity >= 2 &&
+        workspace._commandWorkspace.Token.IsNotNull &&
+        workspace._commandWorkspace.TokenCapacity >= 2 &&
         platform.IsMapped(workspace.Line, workspace.LineCapacity) &&
         platform.IsMapped(workspace.CommandName, workspace.CommandNameCapacity) &&
-        platform.IsMapped(workspace.CommandWorkspace.Token,
-            workspace.CommandWorkspace.TokenCapacity);
+        platform.IsMapped(workspace._commandWorkspace.Token,
+            workspace._commandWorkspace.TokenCapacity);
 }

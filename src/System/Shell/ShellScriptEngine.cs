@@ -740,21 +740,15 @@ public static partial class ShellScriptEngine
             RecordFailureAndAdvance(ref platform, frame, nextLine, nextOffset, (int)ShellCommandResult.Error);
             return WritePlatformFailure(in state, lineLength, out step);
         }
-        // Redirections immediately after RUN apply to the launcher; later
-        // redirections remain part of the background command text.
-        var rawCursor = new ShellTextCursor(commandSource, commandLength);
-        var rawToken = ShellTextParser.NextToken(ref platform, ref rawCursor,
-            workspace.CommandName, workspace.CommandNameCapacity, out var rawNameLength, out _);
-        var deferRunRedirection = platform.RunChildParsesRedirections() &&
-            rawToken == (int)ShellTextTokenResult.Token &&
-            rawNameLength != 0 && ShellInternalCommandResolver.ResolveAvailable(
-                ref platform, state.Cli, workspace.CommandName, rawNameLength) == ShellInternalCommand.Run;
+        var runArgumentOffset = 0u;
         var redirection = default(ShellRedirectionSpec);
         if (workspace._redirection.IsEnabled)
         {
-            var parsedRedirection = deferRunRedirection
+            runArgumentOffset = FindRunArgumentOffset(ref platform, state.Cli,
+                commandSource, commandLength, in workspace);
+            var parsedRedirection = runArgumentOffset != 0
                 ? ShellRedirectionParser.ParseRunLeading(ref platform, commandSource,
-                    commandLength, rawCursor.Position, in workspace._redirection,
+                    commandLength, runArgumentOffset, in workspace._redirection,
                     out redirection, out commandLength)
                 : ShellRedirectionParser.Parse(ref platform, commandSource,
                     commandLength, in workspace._redirection, out redirection, out commandLength);
@@ -765,6 +759,7 @@ public static partial class ShellScriptEngine
             }
             commandSource = workspace._redirection.Command;
         }
+        var deferRunRedirection = runArgumentOffset != 0;
 
         var cursor = new ShellTextCursor(commandSource, commandLength);
         var tokenResult = ShellTextParser.NextToken(
@@ -1480,7 +1475,7 @@ public static partial class ShellScriptEngine
 				: ShellScriptPromptProgress.Failed;
 		}
 		TrimCommandStart(ref platform, ref commandSource, ref commandLength);
-		var aliasWorkspace = workspace.AliasExpansion;
+		ref readonly var aliasWorkspace = ref workspace._aliasExpansion;
 		if (!aliasWorkspace.IsEnabled || !workspace._redirection.IsEnabled ||
 			!platform.TryExpandScriptAlias(state.Cli, commandSource,
 				commandLength, aliasWorkspace.Line, aliasWorkspace.Capacity,
@@ -1741,19 +1736,39 @@ public static partial class ShellScriptEngine
             !platform.IsMapped(workspace.CommandName,
                 workspace.CommandNameCapacity))
             return false;
-        if (workspace.AliasExpansion.IsEnabled &&
-            (workspace.AliasExpansion.Line.Raw >
-                 uint.MaxValue - workspace.AliasExpansion.Capacity ||
-             !platform.IsMapped(workspace.AliasExpansion.Line,
-                 workspace.AliasExpansion.Capacity)))
+        ref readonly var alias = ref workspace._aliasExpansion;
+        if (alias.IsEnabled && (alias.Line.Raw > uint.MaxValue - alias.Capacity ||
+                !platform.IsMapped(alias.Line, alias.Capacity)))
             return false;
-        if (workspace.Lookup.IsEnabled &&
-            (workspace.Lookup.Path.Raw >
-                 uint.MaxValue - workspace.Lookup.Capacity ||
-             !platform.IsMapped(workspace.Lookup.Path,
-                 workspace.Lookup.Capacity)))
-            return false;
-        return true;
+        ref readonly var lookup = ref workspace._lookup;
+        return !lookup.IsEnabled || (lookup.Path.Raw <= uint.MaxValue - lookup.Capacity &&
+            platform.IsMapped(lookup.Path, lookup.Capacity));
+    }
+
+    private static uint FindRunArgumentOffset<TPlatform>(ref TPlatform platform, APTR cli,
+        APTR source, uint length, in ShellScriptStepWorkspace workspace)
+        where TPlatform : struct, IShellPlatform
+    {
+        if (length == 0 || !platform.RunChildParsesRedirections())
+            return 0;
+
+        // Most commands start with an ordinary letter. Leave quoted, escaped
+        // and whitespace-prefixed names to the same lexer as final dispatch.
+        var first = platform.ReadUInt8(source);
+        if (first is not ((byte)'R' or (byte)'r' or (byte)'"' or (byte)'*' or
+            (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n'))
+            return 0;
+
+        // RUN owns its leading redirects. The child parses the rest.
+        // RU is also a built-in name prefix and must take the same path.
+        var cursor = new ShellTextCursor(source, length);
+        if (ShellTextParser.NextToken(ref platform, ref cursor,
+                workspace.CommandName, workspace.CommandNameCapacity, out var nameLength, out _) !=
+            (int)ShellTextTokenResult.Token || nameLength is not (2 or 3))
+            return 0;
+        return ShellInternalCommandResolver.ResolveAvailable(
+            ref platform, cli, workspace.CommandName, nameLength) == ShellInternalCommand.Run
+            ? cursor.Position : 0;
     }
 
     private static void TrimCommandStart<TPlatform>(ref TPlatform platform,
@@ -1770,10 +1785,11 @@ public static partial class ShellScriptEngine
         if (!workspace._redirection.IsEnabled || !workspace._aliasExpansion.IsEnabled) return true;
         var output = workspace._redirection.Command;
         var capacity = workspace._redirection.CommandCapacity;
-        var stable = workspace.AliasExpansion.Line;
+        ref readonly var alias = ref workspace._aliasExpansion;
+        var stable = alias.Line;
         if (source == output)
         {
-            if (length >= workspace.AliasExpansion.Capacity) return false;
+            if (length >= alias.Capacity) return false;
             platform.Copy(source, stable, length);
             source = stable;
         }
@@ -1782,7 +1798,7 @@ public static partial class ShellScriptEngine
             workspace._commandWorkspace.Token, workspace._commandWorkspace.TokenCapacity,
             out var written, out var changed)) return false;
         if (!changed) return true;
-        if (written >= workspace.AliasExpansion.Capacity) return false;
+        if (written >= alias.Capacity) return false;
         platform.Copy(output, stable, written);
         platform.WriteUInt8(stable, (int)written, 0);
         source = stable;

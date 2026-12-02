@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Amiga;
 
 namespace CopperOS.Shell;
@@ -14,8 +15,18 @@ public struct ShellScriptAliasWorkspace
         Capacity = capacity;
     }
 
-	public APTR Line { get; set; }
-	public uint Capacity { get; set; }
+	public APTR Line
+	{
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		readonly get;
+		set;
+	}
+	public uint Capacity
+	{
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		readonly get;
+		set;
+	}
 
     public readonly bool IsEnabled => !Line.IsNull && Capacity >= 2;
 }
