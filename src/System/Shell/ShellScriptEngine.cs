@@ -324,7 +324,7 @@ public static partial class ShellScriptEngine
 		uint destinationCapacity)
 		where TPlatform : struct, IShellPlatform
 	{
-		if (source.Data.IsNull || source.Length == 0 ||
+		if (source.Data.IsNull ||
 			source.Length >= destinationCapacity || destination.IsNull ||
 			source.Data.Raw > uint.MaxValue - source.Length ||
 			destination.Raw > uint.MaxValue - destinationCapacity ||
@@ -337,21 +337,24 @@ public static partial class ShellScriptEngine
 		var input = (byte*)source.Data.Raw;
 		var output = (byte*)destination.Raw;
 		var remaining = source.Length;
-		if (output > input && output < input + remaining)
+		if (remaining != 0 && output != input)
 		{
-			input += remaining;
-			output += remaining;
-			do
+			if (output > input && output < input + remaining)
 			{
-				*--output = *--input;
-			} while (--remaining != 0);
-		}
-		else
-		{
-			do
+				input += remaining;
+				output += remaining;
+				do
+				{
+					*--output = *--input;
+				} while (--remaining != 0);
+			}
+			else
 			{
-				*output++ = *input++;
-			} while (--remaining != 0);
+				do
+				{
+					*output++ = *input++;
+				} while (--remaining != 0);
+			}
 		}
 #else
 		var sourceEnd = source.Data.Raw + source.Length;
@@ -538,12 +541,9 @@ public static partial class ShellScriptEngine
 		ShellInternalCommand command;
 		if (fromDeferredCommand)
 		{
-			var deferred = state.DeferredCommand;
-			var emptyExpansion = deferred.Kind == ShellScriptDeferredCommandKind.ExpandedLine && deferred.Text.Length == 0;
-			if (emptyExpansion) platform.WriteUInt8(workspace.Line, 0, 0);
-			if (deferred.Text.Length >= workspace.LineCapacity ||
-				(!emptyExpansion && !TryRestoreDeferredText(ref platform, in deferred.Text,
-					workspace.Line, workspace.LineCapacity)) ||
+			ref readonly var deferred = ref state.DeferredCommand;
+			if (!TryRestoreDeferredText(ref platform, in deferred.Text, workspace.Line,
+					workspace.LineCapacity) ||
 				!ShellScriptFrameCodec.TrySetDeferredCommand(ref platform,
 					frame, default))
 			{
