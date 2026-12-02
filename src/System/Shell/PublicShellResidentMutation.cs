@@ -22,7 +22,7 @@ internal static class PublicShellResidentMutation
         var dos = ShellDosLibrary.Open();
         if (dos.IsNull) return false;
         var supported = PublicShellResidentServices.SupportsTagVector(dos, -DosLvo.AddSegmentTagList);
-        global::Amiga.Exec.CloseLibrary(dos);
+        ShellDosLibrary.Close(dos);
         return supported;
     }
 
@@ -47,8 +47,7 @@ internal static class PublicShellResidentMutation
         }
         var finalError = PublicShellFileServices.GetError(dos);
         if (!success) WriteFailure(ref memory, dos, request.Output, finalError);
-        PublicShellFileServices.SetError(dos, (DOS.Error)finalError);
-        global::Amiga.Exec.CloseLibrary(dos);
+        ShellDosLibrary.Close(dos, (DOS.Error)finalError);
         return success;
     }
 
@@ -81,8 +80,7 @@ internal static class PublicShellResidentMutation
         }
         var finalError = PublicShellFileServices.GetError(dos);
         if (!success) WriteFailure(ref memory, dos, request.Output, finalError);
-        PublicShellFileServices.SetError(dos, (DOS.Error)finalError);
-        global::Amiga.Exec.CloseLibrary(dos);
+        ShellDosLibrary.Close(dos, (DOS.Error)finalError);
         return success;
     }
 

@@ -151,8 +151,7 @@ internal static class PublicShellResidentListing
         }
         if (snapshot.IsNotNull) global::Amiga.Exec.FreeMem(snapshot.Raw, capacity);
         if (!success && error == DOS.Error.None) error = DOS.Error.ObjectWrongType;
-        PublicShellFileServices.SetError(dos, error);
-        global::Amiga.Exec.CloseLibrary(dos);
+        ShellDosLibrary.Close(dos, error);
         return success;
     }
 

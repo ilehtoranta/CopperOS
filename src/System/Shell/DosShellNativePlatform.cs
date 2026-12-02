@@ -20,7 +20,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellFileServices.Flush(library, output);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result != 0;
 	}
 	public bool TryFormatShellError(int error, APTR buffer, uint capacity, out uint length)
@@ -34,8 +34,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		WriteUInt8(buffer, 0, 0);
 		_ = PublicShellFaultVectors.Fault(library, error, APTR.Null, buffer, (int)capacity);
 		while (length < capacity && ReadUInt8(buffer, (int)length) != 0) length++;
-		PublicShellFileServices.SetError(library, (DOS.Error)savedError);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library, (DOS.Error)savedError);
 		return length != 0 && length < capacity;
 	}
 	public APTR AllocateRunnerMemory(uint size) => APTR.FromPointer(
@@ -78,8 +77,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		_ = PublicShellPathVectors.CurrentDir(library, directory);
 		error = process->CurrentError;
 		if (error.IsNull) error = PublicShellFileServices.Output(library);
-		PublicShellFileServices.SetError(library, (DOS.Error)savedError);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library, (DOS.Error)savedError);
 		return true;
 	}
 	public bool IsRunnerBindingMemory(APTR address, uint size)
@@ -94,14 +92,14 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return;
 		_ = PublicShellFileServices.Close(library, input);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 	}
 	public void DeleteRunnerPath(APTR path)
 	{
 		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return;
 		_ = PublicShellFileServices.Delete(library, path);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 	}
 	internal unsafe APTR FindRunner(APTR cli) =>
 		FindRunnerRecord(cli, out var runner) != null ? runner : APTR.Null;
@@ -276,7 +274,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		}
 		var platform = new PublicShellPathPlatform(library);
 		var result = platform.TryGetCurrentDirectory(cli, path, pathCapacity, out pathLength);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -291,7 +289,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		}
 		var platform = new PublicShellPathPlatform(library);
 		var result = platform.TryChangeCurrentDirectory(cli, path, pathLength);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -302,7 +300,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (library.IsNull) return false;
 		var result = PublicShellVariableServices.Set(ref this, library, cli, name,
 			nameLength, replacement, replacementLength, true);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -311,7 +309,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellVariableServices.Remove(ref this, library, cli, name, nameLength, true);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -324,7 +322,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var result = PublicShellVariableServices.Get(ref this, library, cli, name,
 			nameLength, value, capacity, true, out valueLength);
 		if (!result && PublicShellFileServices.GetError(library) == (int)DOS.Error.ObjectNotFound) missing = 1;
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -345,7 +343,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var platform = new PublicShellPathPlatform(library);
 		var result = ShellCommandPath.TryUpdatePacked(ref platform, cli, pathBuffer,
 			pathBytes, pathCount, operation, quiet);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -359,7 +357,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		}
 		var platform = new PublicShellPathPlatform(library);
 		var result = platform.TryWriteCommandPath(output, cli, quiet);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -536,8 +534,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			if (!paths.TryEnterPathRequesters(noRequester, out var process,
 				out var previousWindow))
 			{
-				PublicShellFileServices.SetError(library, DOS.Error.ObjectWrongType);
-				global::Amiga.Exec.CloseLibrary(library);
+				ShellDosLibrary.Close(library, DOS.Error.ObjectWrongType);
 				return false;
 			}
 			// Lock recognizes files and directories, unlike opening a file handle.
@@ -548,7 +545,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			else
 				PublicShellFileServices.SetError(library, DOS.Error.None);
 			paths.ExitPathRequesters(process, previousWindow);
-			global::Amiga.Exec.CloseLibrary(library);
+			ShellDosLibrary.Close(library);
 		}
 		else
 		{
@@ -892,8 +889,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 				elapsed += slice;
 				if (delay < 25) delay = delay < 13 ? delay * 2 : 25;
 			}
-			PublicShellFileServices.SetError(library, (DOS.Error)savedError);
-			global::Amiga.Exec.CloseLibrary(library);
+			ShellDosLibrary.Close(library, (DOS.Error)savedError);
 			return ok;
 		}
 		return false;
@@ -1260,15 +1256,14 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		// the former CopperStart-owned adapter cleared them on every call.
 		if (resultArray.IsNull || resultArray.Raw > uint.MaxValue - resultBytes)
 		{
-			PublicShellFileServices.SetError(dos, DOS.Error.BufferOverflow);
-			global::Amiga.Exec.CloseLibrary(dos);
+			ShellDosLibrary.Close(dos, DOS.Error.BufferOverflow);
 			rdArgs = APTR.Null;
 			return false;
 		}
 		Clear(resultArray, resultBytes);
 		rdArgs = PublicShellArgumentServices.Read(dos, argumentText,
 			argumentLength, template, resultArray);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return rdArgs.IsNotNull;
 	}
 
@@ -1279,7 +1274,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (dos.IsNull) { consumed = 0; return false; }
 		var result = PublicShellArgumentServices.ReadFirstItem(dos, argumentText,
 			argumentLength, out consumed);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1288,7 +1283,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return;
 		PublicShellArgumentServices.Free(dos, rdArgs);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 	}
 
 	public bool TryGetLocalVariable(APTR cli, APTR name, uint nameLength,
@@ -1298,7 +1293,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (library.IsNull) { valueLength = 0; return false; }
 		var result = PublicShellVariableServices.Get(ref this, library, cli, name,
 			nameLength, value, valueCapacity, false, out valueLength);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -1308,7 +1303,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellVariableServices.Set(ref this, library, cli, name, nameLength, value, valueLength, false);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -1324,7 +1319,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (dos.IsNull) { valueLength = 0; return false; }
 		var result = PublicShellVariableServices.GetGlobal(ref this, dos, name,
 			nameLength, value, valueCapacity, out valueLength);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1335,7 +1330,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (dos.IsNull) return false;
 		var result = PublicShellVariableServices.SetGlobal(ref this, dos, name,
 			nameLength, value, valueLength, save);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1350,7 +1345,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellVariableServices.Remove(ref this, library, cli, name, nameLength, false);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -1360,7 +1355,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (dos.IsNull) return false;
 		var result = PublicShellVariableServices.RemoveGlobal(ref this, dos, name,
 			nameLength, save);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1372,7 +1367,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellFaultServices.WriteWhy(ref this, dos, output, cli);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1382,7 +1377,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (dos.IsNull) return false;
 		var result = PublicShellFaultServices.WriteFaults(ref this, dos, output,
 			errorCodes, errorCount);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1392,7 +1387,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellPromptServices.Set(ref this, dos, cli, value, valueLength, reset);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1401,7 +1396,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellPromptServices.WritePrompt(dos, cli, output);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1413,7 +1408,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (dos.IsNull) return false;
 		var result = PublicShellPromptServices.CopyTemplate(dos, cli,
 			destination, destinationCapacity, out var length);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		if (!result) return false;
 		template.Text = destination;
 		template.Length = length;
@@ -1428,7 +1423,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (dos.IsNull) return false;
 		var result = PublicShellPromptServices.WriteLiteral(dos, cli,
 			output, segment.Text, segment.Length);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1437,7 +1432,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return -1;
 		var result = PublicShellFileServices.Write(dos, handle, source, length);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1446,7 +1441,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return -1;
 		var result = PublicShellFileServices.Read(dos, handle, destination, length);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1455,7 +1450,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return -1;
 		var result = PublicShellFileServices.WriteByte(dos, handle, value);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1474,7 +1469,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return BPTR.Null;
 		var result = PublicShellFileServices.OpenOutput(dos, path, length, append);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1483,7 +1478,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellFileServices.Close(dos, handle) != 0;
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1492,7 +1487,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return -1;
 		var result = PublicShellFileServices.IsInteractive(dos, handle);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1501,7 +1496,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return BPTR.Null;
 		var result = PublicShellFileServices.Input(dos);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1510,7 +1505,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return APTR.Null;
 		var result = PublicShellFileServices.ReadString(dos, handle, buffer, capacity);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return result;
 	}
 
@@ -1519,8 +1514,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	{
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
-		PublicShellFileServices.SetError(dos, error);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos, error);
 		return true;
 	}
 
@@ -1530,7 +1524,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		error = PublicShellFileServices.GetError(dos);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return true;
 	}
 
@@ -1614,8 +1608,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var commandLine = (CommandLineInterface*)cli.Raw;
 		commandLine->ReturnCode = diagnostics.ReturnCode;
 		commandLine->Result2 = diagnostics.IoError;
-		PublicShellFileServices.SetError(library, (DOS.Error)diagnostics.IoError);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library, (DOS.Error)diagnostics.IoError);
 		return true;
 	}
 
@@ -1634,7 +1627,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (library.IsNull) { expanded = 0; expandedLength = 0; return false; }
 		var result = PublicShellVariableServices.ExpandAlias(ref this, library, cli,
 			source, sourceLength, destination, destinationCapacity, out expanded, out expandedLength);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -1650,12 +1643,12 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (identity != ShellInternalCommand.Unknown)
 		{
 			if (!TryGetInternalCommandEnabled(cli, (uint)identity, out var enabled))
-			{ lookup = default; global::Amiga.Exec.CloseLibrary(library); return false; }
+			{ lookup = default; ShellDosLibrary.Close(library); return false; }
 			ignoreInternal = enabled == 0;
 		}
 		var result = PublicShellCommandLookup.Find(ref dos, library, cli, name,
 			nameLength, in workspace, ignoreInternal, out lookup);
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -1688,8 +1681,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (currentLine == uint.MaxValue || destination.IsNull || destinationCapacity < 2 ||
 			destinationCapacity > ScriptLineCapacity || destination.Raw > uint.MaxValue - destinationCapacity)
 		{
-			PublicShellFileServices.SetError(library, DOS.Error.BufferOverflow);
-			global::Amiga.Exec.CloseLibrary(library);
+			ShellDosLibrary.Close(library, DOS.Error.BufferOverflow);
 			return false;
 		}
 		if (shellCommandReader)
@@ -1697,8 +1689,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			var readCommand = ShellCommandSource.TryRead(ref this, reader, currentOffset,
 				destination, destinationCapacity, out lineLength, out nextOffset, out endOfFile);
 			if (readCommand) nextLine = endOfFile != 0 ? currentLine : currentLine + 1;
-			PublicShellFileServices.SetError(library, readCommand ? DOS.Error.None : DOS.Error.ObjectWrongType);
-			global::Amiga.Exec.CloseLibrary(library);
+			ShellDosLibrary.Close(library, readCommand ? DOS.Error.None : DOS.Error.ObjectWrongType);
 			return readCommand;
 		}
 		var seekable = PublicShellFileServices.IsInteractive(library, reader) == 0;
@@ -1719,7 +1710,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 				else nextOffset = unchecked((uint)position);
 			}
 		}
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return read;
 	}
 
@@ -1730,7 +1721,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (dos.IsNull) { handle = BPTR.Null; return false; }
 		handle = PublicShellFileServices.OpenInput(dos, path, pathLength);
 		if (handle.IsNotNull) PublicShellFileServices.BufferOwnedScriptInput(dos, handle);
-		global::Amiga.Exec.CloseLibrary(dos);
+		ShellDosLibrary.Close(dos);
 		return handle.IsNotNull;
 	}
 
@@ -1765,7 +1756,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellFileServices.Delete(library, path) != 0;
-		global::Amiga.Exec.CloseLibrary(library);
+		ShellDosLibrary.Close(library);
 		return result;
 	}
 
@@ -1787,7 +1778,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
         if (library.IsNull) return false;
         var pathPlatform = new PublicShellPathPlatform(library);
         var success = ShellScriptTemporaryPath.TrySelectPromptDirectory(ref pathPlatform, path, capacity, ref length);
-        global::Amiga.Exec.CloseLibrary(library);
+        ShellDosLibrary.Close(library);
         return success;
     }
 

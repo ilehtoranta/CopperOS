@@ -130,8 +130,7 @@ internal static class PublicShellNewProcessCore
     freeMessage:
         Free(message, MessageBytes);
     finish:
-        PublicShellFileServices.SetError(dos, failure);
-        global::Amiga.Exec.CloseLibrary(dos);
+        ShellDosLibrary.Close(dos, failure);
         return launched;
     }
 
@@ -190,7 +189,7 @@ internal static class PublicShellNewProcessCore
                 _ = PublicShellFileServices.Close(dos, startup);
             Free(message, MessageBytes);
         }
-        if (dos.IsNotNull) global::Amiga.Exec.CloseLibrary(dos);
+        if (dos.IsNotNull) ShellDosLibrary.Close(dos);
         PublicShellContinuationCore.Complete(owner, unchecked((int)result), continuationError);
         return result;
     }

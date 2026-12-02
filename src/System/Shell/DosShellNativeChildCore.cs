@@ -91,7 +91,7 @@ internal static class DosShellNativeChildCore
 				return unchecked((uint)ShellCommandResult.Error);
 			var consumed = PublicShellArgumentServices.ConsumeInputPrefix(library,
 				PublicShellFileServices.Input(library), arguments, argumentLength);
-			global::Amiga.Exec.CloseLibrary(library);
+			ShellDosLibrary.Close(library);
 			if (!consumed)
 				return unchecked((uint)ShellCommandResult.Error);
 			if (argumentLength == 0)
@@ -160,7 +160,7 @@ internal static class DosShellNativeChildCore
 					if (current == startupInput && current.IsNotNull &&
 						current != standardOutput)
 						_ = PublicShellFileServices.Close(library, current);
-					global::Amiga.Exec.CloseLibrary(library);
+					ShellDosLibrary.Close(library);
 					status = shell.TryStartInteractiveScript(cli, out result);
 					status = FinishPendingScript(ref shell, cli, status, ref result);
 				}

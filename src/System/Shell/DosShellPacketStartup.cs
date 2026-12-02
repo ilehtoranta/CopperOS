@@ -18,7 +18,7 @@ internal static class DosShellPacketStartup
         var dos = ShellDosLibrary.Open();
         if (dos.IsNull) return 20;
         var packet = ShellPacketDosVectors.WaitPkt(dos);
-        if (packet.IsNull) { global::Amiga.Exec.CloseLibrary(dos); return 20; }
+        if (packet.IsNull) { ShellDosLibrary.Close(dos); return 20; }
         var guest = new CopperSharpNativeDosPlatform();
         var process = (Process*)task.Raw;
         var segments = process->SegmentList.Address;
@@ -35,7 +35,7 @@ internal static class DosShellPacketStartup
         if (startupPacket->Result2 != 0)
         {
             ReplyOriginal(dos, packet);
-            global::Amiga.Exec.CloseLibrary(dos);
+            ShellDosLibrary.Close(dos);
             return 20;
         }
         var newCli = startupPacket->Result1 != 0;
@@ -45,7 +45,7 @@ internal static class DosShellPacketStartup
         if (!valid && unchecked((uint)PublicShellFileServices.GetError(dos)) == task.Raw)
         {
             // CliInit already returned the packet on this error path.
-            global::Amiga.Exec.CloseLibrary(dos);
+            ShellDosLibrary.Close(dos);
             return 20;
         }
         var closeStreams = !valid || (flags & Asynchronous) != 0;
@@ -59,7 +59,7 @@ internal static class DosShellPacketStartup
         {
             if (packet.IsNotNull)
                 ShellPacketDosVectors.ReplyPkt(dos, packet, 20, PublicShellFileServices.GetError(dos));
-            global::Amiga.Exec.CloseLibrary(dos);
+            ShellDosLibrary.Close(dos);
             return 20;
         }
         var commandLine = (CommandLineInterface*)cli.Raw;
@@ -95,7 +95,7 @@ internal static class DosShellPacketStartup
         if (packet.IsNotNull) ShellPacketDosVectors.ReplyPkt(dos, packet, result, result2);
         var directory = PublicShellPathVectors.CurrentDir(dos, BPTR.Null);
         if (directory.IsNotNull) PublicShellPathVectors.UnLock(dos, directory);
-        global::Amiga.Exec.CloseLibrary(dos);
+        ShellDosLibrary.Close(dos);
         return unchecked((uint)result);
     }
 

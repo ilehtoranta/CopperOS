@@ -236,8 +236,7 @@ internal static class PublicShellBackgroundCore
     freeMessage:
         Free(message, bytes);
     finish:
-        PublicShellFileServices.SetError(dos, failure);
-        global::Amiga.Exec.CloseLibrary(dos);
+        ShellDosLibrary.Close(dos, failure);
         return launched;
     }
 
@@ -364,7 +363,7 @@ internal static class PublicShellBackgroundCore
                 directoryReady = PublicShellPathVectors.SetCurrentDirName(directoryDos,
                     APTR.FromPointer(message.Raw + directoryOffset)) != 0;
                 if (!directoryReady) continuationError = PublicShellFileServices.GetError(directoryDos);
-                global::Amiga.Exec.CloseLibrary(directoryDos);
+                ShellDosLibrary.Close(directoryDos);
             }
         }
         if (directoryReady && cli.IsNotNull && ShellProcessState.TryInstall(ref shell, cli, out var state))
@@ -389,7 +388,7 @@ internal static class PublicShellBackgroundCore
                 if (outcomeDos.IsNotNull)
                 {
                     continuationError = PublicShellFileServices.GetError(outcomeDos);
-                    global::Amiga.Exec.CloseLibrary(outcomeDos);
+                    ShellDosLibrary.Close(outcomeDos);
                 }
             }
             if (!PublicShellContinuationCore.DetachAll(ref shell, cli) ||
@@ -411,8 +410,7 @@ internal static class PublicShellBackgroundCore
                 if (currentOutput.IsNotNull) _ = ShellPacketDosVectors.Flush(dos, currentOutput);
             }
             PublicShellStreamLeaseCore.Release(dos, in leases);
-            PublicShellFileServices.SetError(dos, (DOS.Error)ioError);
-            global::Amiga.Exec.CloseLibrary(dos);
+            ShellDosLibrary.Close(dos, (DOS.Error)ioError);
         }
         Free(message, bytes);
         PublicShellContinuationCore.Complete(owner, result, continuationError);

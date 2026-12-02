@@ -25,8 +25,7 @@ internal static class DosShellNativeForegroundCore
         {
             if (text.IsNotNull) dos.FreeGuest(text, capacity);
             if (path.IsNotNull) dos.FreeGuest(path, 512);
-            PublicShellFileServices.SetError(library, DOS.Error.NoFreeStore);
-            global::Amiga.Exec.CloseLibrary(library);
+            ShellDosLibrary.Close(library, DOS.Error.NoFreeStore);
             return false;
         }
         const uint nameLength = 7;
@@ -61,8 +60,7 @@ internal static class DosShellNativeForegroundCore
         var ioError = PublicShellFileServices.GetError(library);
         dos.FreeGuest(text, capacity);
         dos.FreeGuest(path, 512);
-        PublicShellFileServices.SetError(library, (DOS.Error)ioError);
-        global::Amiga.Exec.CloseLibrary(library);
+        ShellDosLibrary.Close(library, (DOS.Error)ioError);
         return executed;
     }
 
@@ -109,8 +107,7 @@ internal static class DosShellNativeForegroundCore
         {
             var loadError = PublicShellFileServices.GetError(library);
             if (home.IsNotNull) PublicShellFileServices.UnLock(library, home);
-            PublicShellFileServices.SetError(library, (DOS.Error)loadError);
-            global::Amiga.Exec.CloseLibrary(library);
+            ShellDosLibrary.Close(library, (DOS.Error)loadError);
             return false;
         }
 
@@ -179,16 +176,14 @@ internal static class DosShellNativeForegroundCore
         NativeForegroundDosVectors.SetProgramName(library, savedName);
         dos.FreeGuest(text, capacity);
         Release(ref dos, library, segment, resident);
-        PublicShellFileServices.SetError(library, (DOS.Error)ioError);
-        global::Amiga.Exec.CloseLibrary(library);
+        ShellDosLibrary.Close(library, (DOS.Error)ioError);
         return true;
 
     FailAfterLoad:
         if (text.IsNotNull) dos.FreeGuest(text, capacity);
         Release(ref dos, library, segment, resident);
         if (home.IsNotNull) PublicShellFileServices.UnLock(library, home);
-        PublicShellFileServices.SetError(library, (DOS.Error)ioError);
-        global::Amiga.Exec.CloseLibrary(library);
+        ShellDosLibrary.Close(library, (DOS.Error)ioError);
         return false;
     }
 

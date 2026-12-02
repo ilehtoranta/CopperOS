@@ -20,8 +20,7 @@ internal static class PublicShellGlobalListing
             cli = ((Process*)process.Raw)->CommandLineInterface.Address;
         if (output.IsNull || cli.IsNull || !DosCommandLineInterfaceCodec.IsMapped(ref memory, cli))
         {
-            PublicShellFileServices.SetError(library, DOS.Error.ObjectWrongType);
-            global::Amiga.Exec.CloseLibrary(library);
+            ShellDosLibrary.Close(library, DOS.Error.ObjectWrongType);
             return false;
         }
         var selectedInput = input;
@@ -32,8 +31,7 @@ internal static class PublicShellGlobalListing
         if (scratch.IsNull || !memory.IsMapped(scratch, ScratchSize))
         {
             if (scratch.IsNotNull) memory.FreeGuest(scratch, ScratchSize);
-            PublicShellFileServices.SetError(library, DOS.Error.NoFreeStore);
-            global::Amiga.Exec.CloseLibrary(library);
+            ShellDosLibrary.Close(library, DOS.Error.NoFreeStore);
             return false;
         }
         var name = Text("LIST");
@@ -73,8 +71,7 @@ internal static class PublicShellGlobalListing
         }
         var savedError = PublicShellFileServices.GetError(library);
         memory.FreeGuest(scratch, ScratchSize);
-        PublicShellFileServices.SetError(library, (DOS.Error)savedError);
-        global::Amiga.Exec.CloseLibrary(library);
+        ShellDosLibrary.Close(library, (DOS.Error)savedError);
         return success;
     }
 
