@@ -5,69 +5,61 @@ namespace CopperOS.Shell;
 /// <summary>Builds a bounded, invocation-unique Execute work-file path.</summary>
 public static class ShellScriptTemporaryPath
 {
-	private const uint PrefixLength = 10; // T:Execute.
-	private const uint PathLength = PrefixLength + 8;
-	private const uint PromptPrefixLength = 9; // T:Prompt.
-	private const uint PromptPathLength = PromptPrefixLength + 8;
+    private const string ExecutePrefix = "T:Execute.";
+    private const string PromptPrefix = "T:Prompt.";
+    private const uint ExecutePrefixLength = 10;
+    private const uint PromptPrefixLength = 9;
+    private const uint HexDigits = 8;
+    private const uint PromptPathLength = PromptPrefixLength + HexDigits;
 
     public static bool TryBuild<TPlatform>(ref TPlatform platform, APTR frame,
         APTR destination, uint capacity, out uint length)
+        where TPlatform : struct, IShellPlatform =>
+        TryBuildPath(ref platform, frame, destination, capacity, false, out length);
+
+    /// <summary>Builds a prompt-capture path distinct from Execute work files.</summary>
+    public static bool TryBuildPrompt<TPlatform>(ref TPlatform platform,
+        APTR frame, APTR destination, uint capacity, out uint length)
+        where TPlatform : struct, IShellPlatform =>
+        TryBuildPath(ref platform, frame, destination, capacity, true, out length);
+
+    private static unsafe bool TryBuildPath<TPlatform>(ref TPlatform platform,
+        APTR frame, APTR destination, uint capacity, bool prompt, out uint length)
         where TPlatform : struct, IShellPlatform
     {
         length = 0;
-        if (frame.IsNull || destination.IsNull || capacity <= PathLength ||
+        var prefixLength = prompt ? PromptPrefixLength : ExecutePrefixLength;
+        var pathLength = prefixLength + HexDigits;
+        if (frame.IsNull || destination.IsNull || capacity <= pathLength ||
             !platform.IsMapped(destination, capacity)) return false;
-        platform.WriteUInt8(destination, 0, (byte)'T');
-        platform.WriteUInt8(destination, 1, (byte)':');
-        platform.WriteUInt8(destination, 2, (byte)'E');
-        platform.WriteUInt8(destination, 3, (byte)'x');
-        platform.WriteUInt8(destination, 4, (byte)'e');
-        platform.WriteUInt8(destination, 5, (byte)'c');
-        platform.WriteUInt8(destination, 6, (byte)'u');
-        platform.WriteUInt8(destination, 7, (byte)'t');
-        platform.WriteUInt8(destination, 8, (byte)'e');
-        platform.WriteUInt8(destination, 9, (byte)'.');
-        for (var index = 0u; index < 8; index++)
+
+#if COPPEROS_NATIVE_SHELL
+        var prefix = prompt ? CString.ToUInt32(PromptPrefix) : CString.ToUInt32(ExecutePrefix);
+        global::Amiga.Exec.CopyMem(APTR.FromPointer(prefix), destination, prefixLength);
+        var bytes = (byte*)destination.Raw;
+        bytes[pathLength] = 0;
+#else
+        var prefix = prompt ? PromptPrefix : ExecutePrefix;
+        for (var index = 0; index < (int)prefixLength; index++)
+            platform.WriteUInt8(destination, index, (byte)prefix[index]);
+        platform.WriteUInt8(destination, (int)pathLength, 0);
+#endif
+        var value = frame.Raw;
+        for (var index = pathLength; index != prefixLength;)
         {
-            var shift = unchecked((int)((7u - index) * 4));
-            var digit = (byte)((frame.Raw >> shift) & 15u);
-            platform.WriteUInt8(destination, unchecked((int)(PrefixLength + index)),
-                (byte)(digit < 10 ? '0' + digit : 'A' + digit - 10));
+            var digit = (byte)(value & 15);
+            var character = (byte)(digit < 10 ? '0' + digit : 'A' + digit - 10);
+            --index;
+#if COPPEROS_NATIVE_SHELL
+            bytes[index] = character;
+#else
+            platform.WriteUInt8(destination, (int)index, character);
+#endif
+            value >>= 4;
         }
-        platform.WriteUInt8(destination, unchecked((int)PathLength), 0);
-        length = PathLength;
+        length = pathLength;
         return true;
     }
-
-	/// <summary>Builds a prompt-capture path distinct from Execute work files.</summary>
-	public static bool TryBuildPrompt<TPlatform>(ref TPlatform platform,
-		APTR frame, APTR destination, uint capacity, out uint length)
-		where TPlatform : struct, IShellPlatform
-	{
-		length = 0;
-		if (frame.IsNull || destination.IsNull || capacity <= PromptPathLength ||
-			!platform.IsMapped(destination, capacity)) return false;
-		platform.WriteUInt8(destination, 0, (byte)'T');
-		platform.WriteUInt8(destination, 1, (byte)':');
-		platform.WriteUInt8(destination, 2, (byte)'P');
-		platform.WriteUInt8(destination, 3, (byte)'r');
-		platform.WriteUInt8(destination, 4, (byte)'o');
-		platform.WriteUInt8(destination, 5, (byte)'m');
-		platform.WriteUInt8(destination, 6, (byte)'p');
-		platform.WriteUInt8(destination, 7, (byte)'t');
-		platform.WriteUInt8(destination, 8, (byte)'.');
-		for (var index = 0u; index < 8; index++)
-		{
-			var shift = unchecked((int)((7u - index) * 4));
-			var digit = (byte)((frame.Raw >> shift) & 15u);
-			platform.WriteUInt8(destination,
-				unchecked((int)(PromptPrefixLength + index)),
-				(byte)(digit < 10 ? '0' + digit : 'A' + digit - 10));
-		}
-		platform.WriteUInt8(destination, unchecked((int)PromptPathLength), 0);
-		length = PromptPathLength;
-		return true;
-	}
 
     /// <summary>Uses the volume's T directory when T: is not assigned.</summary>
     public static bool TrySelectPromptDirectory<TPlatform>(ref TPlatform platform,
