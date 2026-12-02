@@ -722,35 +722,25 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		var keyTemplate = scriptSourcePathLength == 0 ? dos.AllocateGuest(ScriptLineCapacity) : APTR.Null;
 		// Noninteractive readers allocate their backtick buffer only when expansion begins.
 		var promptTemplate = interactiveReader ? dos.AllocateGuest(ScriptPromptCapacity) : APTR.Null;
-		var runnerValue = new ShellScriptRunnerRecord
-		{
-			Cli = cli,
-			Frame = frame,
-			Input = readerInput,
-			InputOwned = inputOwned,
-			ErrorCodes = errorCodes,
-			ErrorCodeBytes = errorCodes.IsNull ? 0 : ScriptErrorCodeCapacity,
-			ScriptKeyTemplate = keyTemplate,
-			PromptTemplate = promptTemplate,
-			ScriptSourcePath = ownedSourcePath,
-			ScriptSourcePathLength = scriptSourcePathLength,
-			ScriptArguments = ownedArguments,
-			ScriptArgumentLength = scriptArgumentLength,
-			State = ShellScriptRunnerState.Running,
-		};
-		// The arena validates the entire packed workspace before returning it.
-		// Only the separately allocated frame, key and required prompt need
-		// additional startup checks before publishing the typed runner record.
 		if (runner.IsNull || !dos.IsMapped(frame, ShellScriptFrameCodec.Size) ||
 			(keyTemplate.IsNotNull && !dos.IsMapped(keyTemplate, ScriptLineCapacity)) ||
-			(interactiveReader && promptTemplate.IsNull) ||
-			!InitializePackedRunner(ref dos, runner, fixedWorkspace, ref runnerValue))
-		{
-			ShellRunnerArena.Free(ref this, runner, true);
-			ReleaseUnpublishedAllocations(ref dos, in runnerValue);
-			_ = SetShellError(DOS.Error.NoFreeStore);
-			return ShellScriptExecutionStatus.Failed;
-		}
+			(interactiveReader && promptTemplate.IsNull)) goto AllocationFailed;
+		// The arena cleared and validated the whole unpublished runner and its workspace.
+		var stored = (ShellScriptRunnerRecord*)runner.Raw;
+		stored->Cli = cli;
+		stored->Frame = frame;
+		stored->Input = readerInput;
+		stored->InputOwned = inputOwned;
+		stored->ErrorCodes = errorCodes;
+		stored->ErrorCodeBytes = errorCodes.IsNull ? 0 : ScriptErrorCodeCapacity;
+		stored->ScriptKeyTemplate = keyTemplate;
+		stored->PromptTemplate = promptTemplate;
+		stored->ScriptSourcePath = ownedSourcePath;
+		stored->ScriptSourcePathLength = scriptSourcePathLength;
+		stored->ScriptArguments = ownedArguments;
+		stored->ScriptArgumentLength = scriptArgumentLength;
+		stored->State = ShellScriptRunnerState.Running;
+		if (!InitializePackedRunner(ref dos, fixedWorkspace, stored)) goto AllocationFailed;
 		if (!ShellRunnerBinding.TryPublish(ref this, cli, frame, runner, out var bindingFailure))
 		{
 			ReleaseUnpublishedRunner(runner);
@@ -792,13 +782,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (scriptSourcePath.IsNotNull)
 		{
 			if (!ShellProcessState.TrySetCommandFile(ref this, cli, ownedSourcePath,
-				scriptSourcePathLength, out var ownedCommandFile))
-			{
-				ReleaseBoundRunner(runner, cli, frame);
-				_ = SetShellError(DOS.Error.ObjectWrongType);
-				return ShellScriptExecutionStatus.Failed;
-			}
-			if (!ownedCommandFile)
+				scriptSourcePathLength, out var ownedCommandFile) || !ownedCommandFile)
 			{
 				ReleaseBoundRunner(runner, cli, frame);
 				_ = SetShellError(DOS.Error.ObjectWrongType);
@@ -810,6 +794,18 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		}
 		started = true;
 		return RunScriptRunner(runner, out result);
+
+	AllocationFailed:
+		ShellRunnerArena.Free(ref this, runner, true);
+		ReleaseScriptGuest(ref dos, frame, ShellScriptFrameCodec.Size);
+		ReleaseScriptGuest(ref dos, errorCodes, ScriptErrorCodeCapacity);
+		ReleaseScriptGuest(ref dos, keyTemplate, ScriptLineCapacity);
+		ReleaseScriptGuest(ref dos, promptTemplate, ScriptPromptCapacity);
+		ReleaseScriptGuest(ref dos, ownedSourcePath, scriptSourcePathLength + 1);
+		ReleaseScriptGuest(ref dos, ownedArguments, scriptArgumentLength);
+		if (readerInput.IsNotNull) ReleaseOwnedReader(readerInput, inputOwned);
+		_ = SetShellError(DOS.Error.NoFreeStore);
+		return ShellScriptExecutionStatus.Failed;
 	}
 
 	private static bool RunnerWorkspaceMatches() =>
@@ -1071,39 +1067,25 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		workspace._shellNumber = CurrentShellNumber(stored.Cli);
 	}
 
-	private static bool InitializePackedRunner(ref CopperSharpNativeDosPlatform dos,
-		APTR runner, APTR workspace, ref ShellScriptRunnerRecord value)
+	private static unsafe bool InitializePackedRunner(ref CopperSharpNativeDosPlatform dos,
+		APTR workspace, ShellScriptRunnerRecord* value)
 	{
 		var address = workspace.Raw;
-		value.Line = workspace;
-		value.CommandName = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Name);
-		value.Token = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Token);
-		value.First = APTR.FromPointer(address + ShellScriptWorkspaceLayout.First);
-		value.Second = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Second);
-		value.Third = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Third);
-		value.Fourth = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Fourth);
-		value.RedirectionCommand = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Redirection);
-		value.RedirectionInput = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Input);
-		value.RedirectionOutput = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Output);
-		value.RedirectionError = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Error);
-		value.AliasLine = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Alias);
-		value.LookupPath = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Lookup);
-		value.ScriptTemporaryPath = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Temporary);
-		return ShellScriptRunnerCodec.Initialize(ref dos, runner, in value);
-	}
-
-	private void ReleaseUnpublishedAllocations(ref CopperSharpNativeDosPlatform dos,
-		in ShellScriptRunnerRecord value)
-	{
-		// Workspace slices belong to the arena. Only release the resources
-		// allocated independently of it on this pre-publication path.
-		ReleaseScriptGuest(ref dos, value.Frame, ShellScriptFrameCodec.Size);
-		ReleaseScriptGuest(ref dos, value.ErrorCodes, ScriptErrorCodeCapacity);
-		ReleaseScriptGuest(ref dos, value.ScriptKeyTemplate, ScriptLineCapacity);
-		ReleaseScriptGuest(ref dos, value.PromptTemplate, ScriptPromptCapacity);
-		ReleaseScriptGuest(ref dos, value.ScriptSourcePath, value.ScriptSourcePathLength + 1);
-		ReleaseScriptGuest(ref dos, value.ScriptArguments, value.ScriptArgumentLength);
-		if (value.Input.IsNotNull) ReleaseOwnedReader(value.Input, value.InputOwned);
+		value->Line = workspace;
+		value->CommandName = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Name);
+		value->Token = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Token);
+		value->First = APTR.FromPointer(address + ShellScriptWorkspaceLayout.First);
+		value->Second = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Second);
+		value->Third = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Third);
+		value->Fourth = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Fourth);
+		value->RedirectionCommand = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Redirection);
+		value->RedirectionInput = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Input);
+		value->RedirectionOutput = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Output);
+		value->RedirectionError = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Error);
+		value->AliasLine = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Alias);
+		value->LookupPath = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Lookup);
+		value->ScriptTemporaryPath = APTR.FromPointer(address + ShellScriptWorkspaceLayout.Temporary);
+		return ShellScriptRunnerCodec.InitializeInPlace(ref dos, value);
 	}
 
 	private void ReleaseOwnedReader(BPTR input, uint ownership)

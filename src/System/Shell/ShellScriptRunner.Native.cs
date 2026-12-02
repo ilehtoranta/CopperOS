@@ -34,6 +34,16 @@ public static partial class ShellScriptRunnerCodec
 		return true;
 	}
 
+	// The native arena supplies the already mapped, unpublished record.
+	internal static unsafe bool InitializeInPlace(ref CopperSharpNativeDosPlatform memory,
+		ShellScriptRunnerRecord* runner)
+	{
+		if (!ValidFields(ref memory, in *runner)) return false;
+		runner->Version = Version;
+		runner->Magic = Magic;
+		return true;
+	}
+
 	internal static unsafe bool TryRead(ref CopperSharpNativeDosPlatform memory,
 		APTR record, out ShellScriptRunnerRecord value)
 	{
