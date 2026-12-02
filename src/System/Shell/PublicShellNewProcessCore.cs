@@ -140,13 +140,9 @@ internal static class PublicShellNewProcessCore
     [return: M68kRegister(M68kRegister.D0)]
     public static unsafe uint Worker()
     {
-        var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        var message = PublicShellWorkerStartup.ReceiveCurrentMessage(out var task);
+        if (message.IsNull) return (uint)ShellCommandResult.Fail;
         var process = (Process*)task.Raw;
-        if (task.IsNull) return 20;
-        var port = APTR.FromPointer((uint)&process->MessagePort);
-        _ = global::Amiga.Exec.WaitPort(port);
-        var message = global::Amiga.Exec.GetMsg(port);
-        if (message.IsNull) return 20;
         var packet = (StartupMessage*)message.Raw;
         var input = packet->Input;
         var output = packet->Output;
@@ -169,7 +165,7 @@ internal static class PublicShellNewProcessCore
             commandLine->CurrentOutput = output;
             commandLine->Interactive = -1;
             commandLine->Background = 0;
-            _ = ShellCliState.TryWriteDefaultStack(ref memory, cli, stack);
+            if (stack >= 0) commandLine->DefaultStack = stack >> 2;
             process->CurrentError = output;
             _ = NativeForegroundDosVectors.SelectInput(dos, reader);
             _ = NativeForegroundDosVectors.SelectOutput(dos, output);
@@ -178,7 +174,6 @@ internal static class PublicShellNewProcessCore
             var ready = PublicShellPromptVectors.SetPrompt(dos, prompt) != 0 &&
                 PublicShellPathVectors.SetCurrentDirName(dos, directory) != 0;
             Free(message, MessageBytes);
-            message = APTR.Null;
             if (ready) result = DosShellNativeChildCore.RunFromInitializedCli(task, cli, startup.IsNotNull);
             if (owner.IsNotNull) continuationError = PublicShellFileServices.GetError(dos);
             var current = commandLine->CurrentInput;
@@ -189,9 +184,12 @@ internal static class PublicShellNewProcessCore
                 _ = PublicShellFileServices.Close(dos, startup);
             }
         }
-        else if (startup.IsNotNull && dos.IsNotNull)
-            _ = PublicShellFileServices.Close(dos, startup);
-        if (message.IsNotNull) Free(message, MessageBytes);
+        else
+        {
+            if (startup.IsNotNull && dos.IsNotNull)
+                _ = PublicShellFileServices.Close(dos, startup);
+            Free(message, MessageBytes);
+        }
         if (dos.IsNotNull) global::Amiga.Exec.CloseLibrary(dos);
         PublicShellContinuationCore.Complete(owner, unchecked((int)result), continuationError);
         return result;

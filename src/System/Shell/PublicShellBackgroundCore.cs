@@ -340,13 +340,9 @@ internal static class PublicShellBackgroundCore
     [return: M68kRegister(M68kRegister.D0)]
     public static unsafe uint Worker()
     {
-        var task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        var message = PublicShellWorkerStartup.ReceiveCurrentMessage(out var task);
+        if (message.IsNull) return (uint)ShellCommandResult.Fail;
         var process = (Process*)task.Raw;
-        if (task.IsNull) return 20;
-        var port = APTR.FromPointer((uint)&process->MessagePort);
-        _ = global::Amiga.Exec.WaitPort(port);
-        var message = global::Amiga.Exec.GetMsg(port);
-        if (message.IsNull) return 20;
         var startup = (StartupMessage*)message.Raw;
         var length = startup->Length;
         var error = startup->Error;

@@ -11,6 +11,16 @@ internal static class PublicShellWorkerStartup
     public const uint Background = 0xc0530001;
     public const uint NewShell = 0xc0530002;
 
+    internal static unsafe APTR ReceiveCurrentMessage(out APTR task)
+    {
+        task = global::Amiga.Exec.FindTask(CString.FromPointer(0));
+        if (task.IsNull) return APTR.Null;
+        var process = (Process*)task.Raw;
+        var port = APTR.FromPointer((uint)&process->MessagePort);
+        _ = global::Amiga.Exec.WaitPort(port);
+        return global::Amiga.Exec.GetMsg(port);
+    }
+
     public static unsafe bool TryRun(APTR task, out uint result)
     {
         result = 20;
