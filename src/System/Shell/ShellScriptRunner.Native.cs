@@ -70,19 +70,6 @@ public static partial class ShellScriptRunnerCodec
 		return true;
 	}
 
-	internal static unsafe bool TrySetInput(ref CopperSharpNativeDosPlatform memory,
-		APTR record, BPTR input, uint inputOwned, uint temporaryPathLength)
-	{
-		if (input.IsNull || inputOwned > 1 || temporaryPathLength >= 256) return false;
-		var runner = GetNative(ref memory, record);
-		if (runner == null || (inputOwned == 0 && runner->PromptTemplate.IsNull &&
-			!AllowsBorrowedInputWithoutPrompt(ref memory, runner->Frame))) return false;
-		runner->Input = input;
-		runner->InputOwned = inputOwned;
-		runner->ScriptTemporaryPathLength = temporaryPathLength;
-		return true;
-	}
-
 	internal static unsafe bool TrySetPromptCapture(ref CopperSharpNativeDosPlatform memory,
 		APTR record, APTR path, uint pathLength, BPTR input)
 	{

@@ -27,9 +27,8 @@ public partial struct DosShellNativePlatform
 
     private unsafe bool AdoptNativeCommandInput(APTR cli, APTR frame)
     {
-        var dos = CreateDos();
-        var runner = FindRunner(cli);
-        if (runner.IsNull || !ShellScriptRunnerCodec.TryRead(ref dos, runner, out var stored) || stored.Frame != frame) return false;
+        var stored = FindRunnerRecord(cli, out _);
+        if (stored == null || stored->Frame != frame) return false;
         var commandLine = (CommandLineInterface*)cli.Raw;
         var currentInput = commandLine->CurrentInput;
         if (currentInput.IsNull) return true;
@@ -39,30 +38,38 @@ public partial struct DosShellNativePlatform
             // CLI's standard input. Ordinary commands must not replace it.
             return true;
         }
-        var name = commandLine->CommandFile.Address;
-        if (name.IsNull) return true;
-        var length = (uint)dos.ReadUInt8(name);
+        var name = (byte*)commandLine->CommandFile.Address.Raw;
+        if (name == null) return true;
+        var length = (uint)*name++;
         if (length == 0) return true;
-        var previous = stored.ScriptTemporaryPathLength != 0
-            ? stored.ScriptTemporaryPath : stored.ScriptSourcePath;
-        var previousLength = stored.ScriptTemporaryPathLength != 0
-            ? stored.ScriptTemporaryPathLength : stored.ScriptSourcePathLength;
-        var same = length == previousLength && previous.IsNotNull;
+        var previous = stored->ScriptTemporaryPathLength != 0
+            ? stored->ScriptTemporaryPath : stored->ScriptSourcePath;
+        var previousLength = stored->ScriptTemporaryPathLength != 0
+            ? stored->ScriptTemporaryPathLength : stored->ScriptSourcePathLength;
+        var previousName = (byte*)previous.Raw;
+        var same = length == previousLength && previousName != null;
         for (var i = 0u; same && i < length; i++)
-            same = dos.ReadUInt8(previous, (int)i) == dos.ReadUInt8(name, (int)i + 1);
+            same = previousName[i] == name[i];
         // A closed source handle may be reused for the new work file. Compare
         // the CLI handoff name as well as its BPTR before retaining ownership.
-        if (same && currentInput == stored.Input) return true;
+        var oldInput = stored->Input;
+        if (same && currentInput == oldInput) return true;
+        var releaseOldInput = stored->InputOwned == 2;
+        var temporaryName = (byte*)stored->ScriptTemporaryPath.Raw;
         for (var i = 0u; i < length; i++)
-            dos.WriteUInt8(stored.ScriptTemporaryPath, (int)i, dos.ReadUInt8(name, (int)i + 1));
-        dos.WriteUInt8(stored.ScriptTemporaryPath, (int)length, 0);
-        if (!ShellScriptRunnerCodec.TrySetInput(ref dos, runner,
-            currentInput, 1, length)) return false;
-        if (stored.InputOwned == 2 && !ShellCommandSource.Release(ref this, stored.Input)) return false;
-        return
-            ShellScriptFrameCodec.TryRead(ref this, frame, out var cursor) &&
-            ShellScriptFrameCodec.TryAdvance(ref this, frame, cursor.CurrentLine + 1, 0) &&
-            ShellScriptFrameCodec.TrySetInteractiveMode(ref this, frame, false);
+            temporaryName[i] = name[i];
+        temporaryName[length] = 0;
+        stored->Input = currentInput;
+        stored->InputOwned = 1;
+        stored->ScriptTemporaryPathLength = length;
+        if (releaseOldInput && !ShellCommandSource.Release(ref this, oldInput)) return false;
+
+        var state = ShellScriptFrameCodec.GetValidatedNativeState(ref this, frame);
+        if (state == null) return false;
+        state->CurrentLine++;
+        state->CurrentOffset = 0;
+        state->Flags &= ~ShellScriptFrameFlags.Interactive;
+        return true;
     }
 
     private unsafe void FinishNativeReader(APTR cli, APTR frame)
