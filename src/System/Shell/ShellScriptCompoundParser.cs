@@ -55,8 +55,8 @@ public static class ShellScriptCompoundParser
 		uint quoted = 0;
 		uint commentStart = source.Length;
 		uint operatorStart = uint.MaxValue;
+		uint operatorEnd = 0;
 		var compoundOperator = ShellScriptCompoundOperator.None;
-		uint operatorLength = 0;
 		for (uint position = 0; position < source.Length; position++)
 		{
 			var value = Read(ref platform, source.Data, position);
@@ -80,48 +80,30 @@ public static class ShellScriptCompoundParser
 				quoted ^= 1;
 				continue;
 			}
-			if (quoted != 0)
+			if (quoted != 0 || value is not ((byte)'&' or (byte)'|'))
 				continue;
 
-			var candidate = ShellScriptCompoundOperator.None;
-			var candidateLength = 0u;
-			if (value == (byte)'&' && position + 1 < source.Length &&
-				Read(ref platform, source.Data, position + 1) == (byte)'&')
-			{
-				candidate = ShellScriptCompoundOperator.ConditionalAnd;
-				candidateLength = 2;
-			}
-			else if (value == (byte)'|' && position + 1 < source.Length &&
-				Read(ref platform, source.Data, position + 1) == (byte)'|')
-			{
-				candidate = ShellScriptCompoundOperator.OutputConcatenation;
-				candidateLength = 2;
-			}
-			else if (value == (byte)'|')
-			{
-				candidate = ShellScriptCompoundOperator.Pipe;
-				candidateLength = 1;
-			}
-			if (candidate == ShellScriptCompoundOperator.None)
+			var next = position + 1;
+			var doubled = next < source.Length && Read(ref platform, source.Data, next) == value;
+			if (!doubled && value == (byte)'&')
 				continue;
 
-			var hasLeadingSpace = position == 0 ||
-				IsWhitespace(Read(ref platform, source.Data, position - 1));
-			var afterOperator = position + candidateLength;
-			var hasTrailingSpace = afterOperator == source.Length ||
-				(afterOperator < source.Length &&
-				 (IsWhitespace(Read(ref platform, source.Data, afterOperator)) ||
-				  Read(ref platform, source.Data, afterOperator) == (byte)';'));
-			if (hasLeadingSpace && hasTrailingSpace &&
-				operatorStart == uint.MaxValue)
+			var end = doubled ? next + 1 : next;
+			if (operatorStart == uint.MaxValue &&
+				(position == 0 || IsWhitespace(Read(ref platform, source.Data, position - 1))))
 			{
-				operatorStart = position;
-				compoundOperator = candidate;
-				operatorLength = candidateLength;
+				var trailing = end == source.Length ? (byte)';' : Read(ref platform, source.Data, end);
+				if (trailing == (byte)';' || IsWhitespace(trailing))
+				{
+					operatorStart = position;
+					operatorEnd = end;
+					compoundOperator = value == (byte)'&' ? ShellScriptCompoundOperator.ConditionalAnd :
+						doubled ? ShellScriptCompoundOperator.OutputConcatenation : ShellScriptCompoundOperator.Pipe;
+				}
 			}
 			// A doubled operator is one token even when it is attached text.
 			// Do not reinterpret its second character as a standalone pipe.
-			position += candidateLength - 1;
+			position = end - 1;
 		}
 
 		if (quoted != 0)
@@ -132,34 +114,23 @@ public static class ShellScriptCompoundParser
 			return (int)ShellScriptCompoundParseStatus.NoOperator;
 		}
 
-		var firstStart = 0u;
-		var firstEnd = operatorStart;
-		while (firstStart < firstEnd &&
-			IsWhitespace(Read(ref platform, source.Data, firstStart)))
-			firstStart++;
-		while (firstEnd > firstStart &&
-			IsWhitespace(Read(ref platform, source.Data, firstEnd - 1)))
-			firstEnd--;
-
-		var deferredStart = operatorStart + operatorLength;
-		var deferredEnd = commentStart;
-		while (deferredStart < deferredEnd &&
-			IsWhitespace(Read(ref platform, source.Data, deferredStart)))
-			deferredStart++;
-		while (deferredEnd > deferredStart &&
-			IsWhitespace(Read(ref platform, source.Data, deferredEnd - 1)))
-			deferredEnd--;
-		if (firstStart == firstEnd || deferredStart == deferredEnd)
+		var first = Trim(ref platform, source.Data, 0, operatorStart);
+		var deferred = Trim(ref platform, source.Data, operatorEnd, commentStart);
+		if (first.Length == 0 || deferred.Length == 0)
 			return (int)ShellScriptCompoundParseStatus.Malformed;
 
-		split.First = new ShellScriptTextSlice(
-			APTR.FromPointer(source.Data.Raw + firstStart),
-			firstEnd - firstStart);
-		split.Deferred = new ShellScriptTextSlice(
-			APTR.FromPointer(source.Data.Raw + deferredStart),
-			deferredEnd - deferredStart);
+		split.First = first;
+		split.Deferred = deferred;
 		split.Operator = compoundOperator;
 		return (int)ShellScriptCompoundParseStatus.Operator;
+	}
+
+	private static ShellScriptTextSlice Trim<TPlatform>(ref TPlatform platform,
+		APTR source, uint start, uint end) where TPlatform : struct, IShellPlatform
+	{
+		while (start < end && IsWhitespace(Read(ref platform, source, start))) start++;
+		while (start < end && IsWhitespace(Read(ref platform, source, end - 1))) end--;
+		return new ShellScriptTextSlice(APTR.FromPointer(source.Raw + start), end - start);
 	}
 
 	private static byte Read<TPlatform>(ref TPlatform platform, APTR source,

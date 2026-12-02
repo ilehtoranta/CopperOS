@@ -70,9 +70,10 @@ public sealed class ShellScriptCompoundParserTests
 
 	[Theory]
 	[InlineData("Echo left&&right")]
+	[InlineData("Echo left|| right")]
 	[InlineData("Echo \"left && right\"")]
 	[InlineData("Echo left *&& right")]
-	public void Attached_quoted_or_escaped_ampersands_are_not_operators(string text)
+	public void Attached_quoted_or_escaped_tokens_are_not_operators(string text)
 	{
 		EchoCommandTests.TestShellPlatform platform = new();
 		var source = new ShellScriptTextSlice(
@@ -86,7 +87,9 @@ public sealed class ShellScriptCompoundParserTests
 	[Theory]
 	[InlineData("&& Echo right")]
 	[InlineData("Echo left &&")]
-	public void Conditional_and_requires_both_command_sides(string text)
+	[InlineData("Echo left && ; comment")]
+	[InlineData("Echo left && Echo \"unterminated")]
+	public void Malformed_conditional_and_is_rejected(string text)
 	{
 		EchoCommandTests.TestShellPlatform platform = new();
 		var source = new ShellScriptTextSlice(
