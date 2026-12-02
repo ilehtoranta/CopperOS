@@ -54,6 +54,24 @@ public sealed class InternalCommandResolverTests
     }
 
     [Theory]
+    [InlineData("E", ShellInternalCommand.Echo)]
+    [InlineData("EndS", ShellInternalCommand.EndShell)]
+    [InlineData("UnsetE", ShellInternalCommand.Unsetenv)]
+    [InlineData("Cd\0", ShellInternalCommand.CD)]
+    [InlineData("Cd ", ShellInternalCommand.Unknown)]
+    [InlineData("EcHoO", ShellInternalCommand.Unknown)]
+    public void Preserves_first_match_and_literal_bytes_in_bounded_names(
+        string name,
+        ShellInternalCommand expected)
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        APTR address = platform.Store.PutAt(17, name);
+
+        Assert.Equal(expected, ShellInternalCommandResolver.Resolve(
+            ref platform, address, (uint)name.Length));
+    }
+
+    [Theory]
     [InlineData("NotACommand")]
     [InlineData("")]
     public void Leaves_unknown_names_for_the_next_resolution_stage(string name)
