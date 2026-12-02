@@ -54,11 +54,11 @@ public static class ResidentCommand
             return (int)ShellCommandResult.Error;
         }
 
-        if (!CopyOptional(ref platform, parsed.Name, nameBuffer, nameCapacity,
+        if (!CopyOptional(ref platform, ref parsed.Name, nameBuffer, nameCapacity,
                 out var nameLength) ||
-            !CopyOptional(ref platform, parsed.File, fileBuffer, fileCapacity,
+            !CopyOptional(ref platform, ref parsed.File, fileBuffer, fileCapacity,
                 out var fileLength) ||
-            !CopyOptional(ref platform, parsed.Alias, aliasBuffer, aliasCapacity,
+            !CopyOptional(ref platform, ref parsed.Alias, aliasBuffer, aliasCapacity,
                 out var aliasLength))
         {
             platform.FreeArgs(rdArgs);
@@ -75,12 +75,13 @@ public static class ResidentCommand
             !ValidSwitchResult(parsed.Defer))
             return (int)ShellCommandResult.Error;
 
-        var remove = NormalizeSwitchResult(parsed.Remove);
-        var add = NormalizeSwitchResult(parsed.Add);
-        var replace = NormalizeSwitchResult(parsed.Replace);
-        var force = NormalizeSwitchResult(parsed.Force);
-        var system = NormalizeSwitchResult(parsed.System);
-        var defer = NormalizeSwitchResult(parsed.Defer);
+        // Both accepted true results have the low bit set.
+        var remove = parsed.Remove & 1u;
+        var add = parsed.Add & 1u;
+        var replace = parsed.Replace & 1u;
+        var force = parsed.Force & 1u;
+        var system = parsed.System & 1u;
+        var defer = parsed.Defer & 1u;
         var operationCount = remove + add + replace;
         var aliasOperation = parsed.Alias.IsNotNull;
         var internalCommand = nameLength == 0
@@ -127,18 +128,10 @@ public static class ResidentCommand
                 (add != 0 || force != 0 || defer != 0)))
             return (int)ShellCommandResult.Error;
 
-        var nameArgument = nameBuffer;
-        if (parsed.Name.IsNull) nameArgument = APTR.FromPointer(0);
-        var fileArgument = fileBuffer;
-        if (parsed.File.IsNull) fileArgument = APTR.FromPointer(0);
-        var aliasArgument = aliasBuffer;
-        if (parsed.Alias.IsNull) aliasArgument = APTR.FromPointer(0);
-
-        var listing = parsed.Name.IsNull && parsed.File.IsNull && !aliasOperation && remove == 0;
-        if (listing)
+        if (parsed.Name.IsNull && parsed.File.IsNull && !aliasOperation && remove == 0)
             return platform.TryListResidents(invocation.Cli, invocation.Output, system)
                 ? (int)ShellCommandResult.Ok : (int)ShellCommandResult.Warn;
-        if (!listing && remove == 0 && add == 0 && replace == 0)
+        if (operationCount == 0)
         {
             if (aliasOperation) add = 1;
             else replace = 1;
@@ -146,19 +139,19 @@ public static class ResidentCommand
         var request = new ShellResidentManagementRequest
         {
             Output = invocation.DiagnosticOutput,
-            Name = nameArgument,
+            Name = parsed.Name,
             NameLength = nameLength,
-            File = fileArgument,
+            File = parsed.File,
             FileLength = fileLength,
-            Alias = aliasArgument,
+            Alias = parsed.Alias,
             AliasLength = aliasLength,
-            Remove = listing ? 0u : remove,
-            Add = listing ? 0u : add,
-            Replace = listing ? 0u : replace,
-            Force = listing ? 0u : force,
+            Remove = remove,
+            Add = add,
+            Replace = replace,
+            Force = force,
             System = system,
-            Defer = listing ? 0u : defer,
-            RequireExisting = parsed.Replace != 0 ? 1u : 0u,
+            Defer = defer,
+            RequireExisting = parsed.Replace & 1u,
         };
         var success = platform.TryManageResident(invocation.Cli,
             in request);
@@ -183,20 +176,22 @@ public static class ResidentCommand
         return part;
     }
 
-    private static uint NormalizeSwitchResult(uint value) => value == 0
-        ? 0u : 1u;
-
     private static bool CopyOptional<TPlatform>(
         ref TPlatform platform,
-        APTR source,
+        ref APTR argument,
         APTR destination,
         uint capacity,
         out uint length)
         where TPlatform : struct, IShellPlatform
     {
         length = 0;
-        return source.IsNull || ReadArgsCommandSupport.CopyCString(
-            ref platform, source, destination, capacity, out length);
+        if (argument.IsNull)
+            return true;
+        if (!ReadArgsCommandSupport.CopyCString(
+                ref platform, argument, destination, capacity, out length))
+            return false;
+        argument = destination;
+        return true;
     }
 
     private static bool RangesOverlap(
