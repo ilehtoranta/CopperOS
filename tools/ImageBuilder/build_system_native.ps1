@@ -152,7 +152,17 @@ foreach ($item in @(
         $arguments += @('--managed-assembly', (Join-Path $frozen ($name + '.dll')))
     }
     if ($item.Shell) {
-        $arguments += @('--hunk-compact-relocations', 'on')
+        # Share far calls and tails in the large Shell HUNK so DOS has fewer
+        # absolute addresses to relocate. Keep timing-sensitive clear loops
+        # under the compiler's ordinary cost policy.
+        $shellSizePasses = @(
+            'RemoveRedundantTransport', 'CompactPrivateStackCopies', 'CompactFrameHomeInitialization',
+            'SimplifyLoopPhis', 'CompactGuestMemory', 'NarrowOperations', 'EliminateRedundantInitialization',
+            'ShareInstructionTails', 'ShareFarTransfers', 'InlineMemoryHelpers', 'ShareArithmeticCores',
+            'ElideUnusedRegisterArguments', 'ShareReturnSequences', 'ShareIdenticalMethods',
+            'ReuseIncomingArgumentHomes', 'ClusterInternalCalls', 'InlineSingleUseMethods', 'ForwardReadOnlyAggregateLocals'
+        ) -join ','
+        $arguments += @('--code-size-passes', $shellSizePasses, '--hunk-compact-relocations', 'on')
         foreach ($symbol in @('copperos.system.shell-entry','copperos.shell.entry','copperos.shell.child','copperos.shell.execute-begin','copperos.shell.execute-poll',
             'copperos.shell.execute-park','copperos.shell.background','copperos.shell.new-process')) {
             $arguments += @('--include-export', $symbol)
