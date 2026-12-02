@@ -511,6 +511,8 @@ public static partial class ShellScriptEngine
 		uint nextLine;
 		uint nextOffset;
 		uint endOfFile;
+		ShellScriptStepStatus failure;
+		ShellInternalCommand command;
 		if (fromDeferredCommand)
 		{
 			var deferred = state.DeferredCommand;
@@ -592,8 +594,10 @@ public static partial class ShellScriptEngine
                 return AdvanceEmptyLine(ref platform, frame, in state,
                     nextLine, nextOffset, lineLength, out step);
             if (status == ShellScriptStepStatus.Malformed)
-                return FailAndAdvance(ref platform, frame, status, ShellInternalCommand.Unknown,
-                    nextLine, nextOffset, lineLength, out step);
+            {
+                failure = status;
+                goto AdvanceUnknownFailure;
+            }
             return WritePlatformFailure(in state, lineLength, out step);
         }
 
@@ -639,11 +643,10 @@ public static partial class ShellScriptEngine
 			compoundStatus !=
 				(int)ShellScriptCompoundParseStatus.Operator)
 		{
-			return FailAndAdvance(ref platform, frame,
-			    compoundStatus == (int)ShellScriptCompoundParseStatus.Malformed
-			        ? ShellScriptStepStatus.CommandSyntaxError
-			        : ShellScriptStepStatus.PlatformFailure,
-			    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
+			failure = compoundStatus == (int)ShellScriptCompoundParseStatus.Malformed
+				? ShellScriptStepStatus.CommandSyntaxError
+				: ShellScriptStepStatus.PlatformFailure;
+			goto AdvanceUnknownFailure;
 		}
 		if (compoundStatus ==
 				(int)ShellScriptCompoundParseStatus.Operator &&
@@ -652,8 +655,8 @@ public static partial class ShellScriptEngine
 			compoundSplit.Operator !=
 				ShellScriptCompoundOperator.OutputConcatenation)
 		{
-			return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.UnsupportedOperator,
-			    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
+			failure = ShellScriptStepStatus.UnsupportedOperator;
+			goto AdvanceUnknownFailure;
 		}
 		var deferredKind = ShellScriptDeferredCommandKind.None;
 		if (compoundStatus == (int)ShellScriptCompoundParseStatus.Operator)
@@ -678,8 +681,8 @@ public static partial class ShellScriptEngine
                     substitution.Command, substitution.CommandCapacity,
                     out commandLength))
             {
-                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
-                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
+                failure = ShellScriptStepStatus.Malformed;
+                goto AdvanceUnknownFailure;
             }
             commandSource = substitution.Command;
             if (commandLength == 0)
@@ -695,15 +698,15 @@ public static partial class ShellScriptEngine
             if (!TryExpandCommandAlias(ref platform, state.Cli, in aliasWorkspace,
                     ref commandSource, ref commandLength, out var expanded))
             {
-                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.PlatformFailure,
-                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
+                failure = ShellScriptStepStatus.PlatformFailure;
+                goto AdvanceUnknownFailure;
             }
             if (!expanded && state.ScriptKeyTemplateLength != 0)
             {
                 if (commandLength >= aliasWorkspace.Capacity)
                 {
-                    return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.Malformed,
-                        ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
+                    failure = ShellScriptStepStatus.Malformed;
+                    goto AdvanceUnknownFailure;
                 }
                 platform.Copy(commandSource, aliasWorkspace.Line,
                     commandLength);
@@ -732,8 +735,8 @@ public static partial class ShellScriptEngine
                     commandLength, in workspace._redirection, out redirection, out commandLength);
             if (!parsedRedirection)
             {
-                return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.CommandSyntaxError,
-                    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
+                failure = ShellScriptStepStatus.CommandSyntaxError;
+                goto AdvanceUnknownFailure;
             }
             commandSource = workspace._redirection.Command;
         }
@@ -756,11 +759,11 @@ public static partial class ShellScriptEngine
         if (tokenResult != (int)ShellTextTokenResult.Token ||
             commandNameLength == 0)
         {
-            return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.CommandSyntaxError,
-                ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
+            failure = ShellScriptStepStatus.CommandSyntaxError;
+            goto AdvanceUnknownFailure;
         }
 
-        var command = ShellInternalCommandResolver.ResolveAvailable(
+        command = ShellInternalCommandResolver.ResolveAvailable(
             ref platform,
             state.Cli,
             workspace.CommandName,
@@ -770,8 +773,7 @@ public static partial class ShellScriptEngine
             !TryLookupCommand(ref platform, state.Cli, workspace.CommandName,
                 commandNameLength, in workspace._lookup, out lookup))
         {
-            return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.PlatformFailure,
-                command, nextLine, nextOffset, lineLength, out step);
+            goto AdvanceCommandFailure;
         }
         var skipping = (state.Flags & ShellScriptFrameFlags.Skipping) != 0;
         if (skipping && !AllowedWhileSkipping(command))
@@ -810,8 +812,7 @@ public static partial class ShellScriptEngine
                 ref platform, in state, state.Output, in redirection,
                 out var redirectionHandles))
         {
-            return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.PlatformFailure,
-                command, nextLine, nextOffset, lineLength, out step);
+            goto AdvanceCommandFailure;
         }
 
         var builtinErrorOutput = redirectionHandles.Output;
@@ -966,6 +967,16 @@ public static partial class ShellScriptEngine
     CommandFailure:
         return WriteStep(out step, ShellScriptStepStatus.PlatformFailure, command,
             (int)ShellCommandResult.Error, nextLine, nextOffset, lineLength);
+
+    AdvanceUnknownFailure:
+        command = ShellInternalCommand.Unknown;
+        goto AdvanceFailure;
+
+    AdvanceCommandFailure:
+        failure = ShellScriptStepStatus.PlatformFailure;
+    AdvanceFailure:
+        return FailAndAdvance(ref platform, frame, failure, command,
+            nextLine, nextOffset, lineLength, out step);
     }
 
     private static ShellScriptStepStatus ResumePendingCommand<TPlatform>(
