@@ -8,7 +8,7 @@ namespace CopperOS.Shell.Dos;
 /// <summary>Runs a foreground disk command in its calling Shell Process.</summary>
 internal static class DosShellNativeForegroundCore
 {
-    public static bool ExecuteScript(CopperSharpNativeDosPlatform dos,
+    public static unsafe bool ExecuteScript(CopperSharpNativeDosPlatform dos,
         APTR cli, in ShellScriptCommandInvocation command,
         in ShellScriptLookupResult lookup, BPTR input, BPTR output, BPTR error,
         out int result)
@@ -16,12 +16,14 @@ internal static class DosShellNativeForegroundCore
         result = (int)ShellCommandResult.Error;
         var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
         if (library.IsNull) return false;
-        var capacity = 12 + lookup.PathLength * 2 + command.Arguments.Length;
-        var line = dos.AllocateGuest(capacity);
+        // RunCommand takes the Execute argument bytes separately from its name.
+        // Reserve two quotes, an optional separator and a byte for the terminator.
+        var capacity = 4 + lookup.PathLength * 2 + command.Arguments.Length;
+        var text = dos.AllocateGuest(capacity);
         var path = dos.AllocateGuest(512);
-        if (line.IsNull || path.IsNull)
+        if (text.IsNull || path.IsNull)
         {
-            if (line.IsNotNull) dos.FreeGuest(line, capacity);
+            if (text.IsNotNull) dos.FreeGuest(text, capacity);
             if (path.IsNotNull) dos.FreeGuest(path, 512);
             PublicShellFileServices.SetError(library, DOS.Error.NoFreeStore);
             global::Amiga.Exec.CloseLibrary(library);
@@ -29,51 +31,50 @@ internal static class DosShellNativeForegroundCore
         }
         const uint nameLength = 7;
         var name = APTR.FromPointer(CString.ToUInt32("Execute"));
-        dos.Copy(name, line, nameLength);
-        dos.WriteUInt8(line, (int)nameLength, (byte)' ');
-        dos.WriteUInt8(line, (int)nameLength + 1, (byte)'"');
-        var position = nameLength + 2;
-        for (var i = 0u; i < lookup.PathLength; i++)
+        var target = (byte*)text.Raw;
+        *target++ = (byte)'"';
+        var source = (byte*)lookup.ResolvedPath.Raw;
+        var end = source + lookup.PathLength;
+        while (source != end)
         {
-            var value = dos.ReadUInt8(lookup.ResolvedPath, (int)i);
-            if (value is (byte)'*' or (byte)'"') dos.WriteUInt8(line, (int)position++, (byte)'*');
-            dos.WriteUInt8(line, (int)position++, value);
+            var value = *source++;
+            if (value is (byte)'*' or (byte)'"') *target++ = (byte)'*';
+            *target++ = value;
         }
-        dos.WriteUInt8(line, (int)position++, (byte)'"');
-        if (command.Arguments.Length != 0)
+        *target++ = (byte)'"';
+        var arguments = command.Arguments;
+        if (arguments.Length != 0)
         {
-            dos.WriteUInt8(line, (int)position++, (byte)' ');
-            dos.Copy(command.Arguments.Data, APTR.FromPointer(line.Raw + position), command.Arguments.Length);
-            position += command.Arguments.Length;
+            *target++ = (byte)' ';
+            dos.Copy(arguments.Data, APTR.FromPointer((uint)target), arguments.Length);
+            target += arguments.Length;
         }
-        dos.WriteUInt8(line, (int)position, 0);
+        *target = 0;
+        var executeArguments = new ShellScriptTextSlice(text, (uint)target - text.Raw);
         var workspace = new ShellScriptLookupWorkspace(path, 512);
         var found = PublicShellCommandLookup.Find(ref dos, library, cli,
             name, nameLength, in workspace, out var resolved);
-        var executed = false;
-        if (found && resolved.Kind is not (ShellScriptLookupKind.NotFound or
-            ShellScriptLookupKind.Malformed or ShellScriptLookupKind.Script))
-        {
-            var invocation = default(ShellScriptCommandInvocation);
-            invocation.Line = line;
-            invocation.LineLength = position;
-            invocation.CommandName = name;
-            invocation.CommandNameLength = nameLength;
-            invocation.Arguments = new ShellScriptTextSlice(APTR.FromPointer(line.Raw + nameLength + 1),
-                position - nameLength - 1);
-            executed = Execute(dos, cli, in invocation, in resolved,
+        var executed = found && resolved.Kind is not (ShellScriptLookupKind.NotFound or
+            ShellScriptLookupKind.Malformed or ShellScriptLookupKind.Script) &&
+            ExecuteCommand(dos, cli, name, nameLength, in executeArguments, in resolved,
                 input, output, error, out result);
-        }
         var ioError = PublicShellFileServices.GetError(library);
-        dos.FreeGuest(line, capacity);
+        dos.FreeGuest(text, capacity);
         dos.FreeGuest(path, 512);
         PublicShellFileServices.SetError(library, (DOS.Error)ioError);
         global::Amiga.Exec.CloseLibrary(library);
         return executed;
     }
 
-    public static unsafe bool Execute(CopperSharpNativeDosPlatform dos,
+    public static bool Execute(CopperSharpNativeDosPlatform dos,
         APTR cli, in ShellScriptCommandInvocation command,
+        in ShellScriptLookupResult lookup, BPTR input, BPTR output, BPTR error,
+        out int result) =>
+        ExecuteCommand(dos, cli, command.CommandName, command.CommandNameLength,
+            in command.Arguments, in lookup, input, output, error, out result);
+
+    private static unsafe bool ExecuteCommand(CopperSharpNativeDosPlatform dos,
+        APTR cli, APTR name, uint nameLength, in ShellScriptTextSlice arguments,
         in ShellScriptLookupResult lookup, BPTR input, BPTR output, BPTR error,
         out int result)
     {
@@ -113,11 +114,14 @@ internal static class DosShellNativeForegroundCore
             return false;
         }
 
-        var arguments = command.Arguments;
-        while (arguments.Length != 0 && dos.ReadUInt8(arguments.Data) is (byte)' ' or (byte)'\t')
-        { arguments.Data = APTR.FromPointer(arguments.Data.Raw + 1); arguments.Length--; }
+        var source = (byte*)arguments.Data.Raw;
         var length = arguments.Length;
-        var append = length == 0 || dos.ReadUInt8(arguments.Data, (int)length - 1) != (byte)'\n';
+        while (length != 0 && *source is (byte)' ' or (byte)'\t')
+        {
+            source++;
+            length--;
+        }
+        var append = length == 0 || source[length - 1] != (byte)'\n';
         var argumentCapacity = length + 2;
         var capacity = argumentCapacity + 512;
         var text = dos.AllocateGuest(capacity);
@@ -127,20 +131,21 @@ internal static class DosShellNativeForegroundCore
             ioError = (int)DOS.Error.NoFreeStore;
             goto FailAfterLoad;
         }
-        if (length != 0) dos.Copy(arguments.Data, text, length);
-        if (append) dos.WriteUInt8(text, (int)length++, (byte)'\n');
-        dos.WriteUInt8(text, (int)length, 0);
+        var target = (byte*)text.Raw;
+        if (length != 0) dos.Copy(APTR.FromPointer((uint)source), text, length);
+        if (append) target[length++] = (byte)'\n';
+        target[length] = 0;
         var savedName = APTR.FromPointer(text.Raw + argumentCapacity);
         var newName = APTR.FromPointer(savedName.Raw + 256);
-        if (command.CommandNameLength > 255 || command.CommandName.IsNull ||
+        if (nameLength > 255 || name.IsNull ||
             NativeForegroundDosVectors.GetProgramName(library, savedName, 256) == 0)
         {
-            ioError = command.CommandNameLength > 255
+            ioError = nameLength > 255
                 ? (int)DOS.Error.LineTooLong : PublicShellFileServices.GetError(library);
             goto FailAfterLoad;
         }
-        dos.Copy(command.CommandName, newName, command.CommandNameLength);
-        dos.WriteUInt8(newName, (int)command.CommandNameLength, 0);
+        dos.Copy(name, newName, nameLength);
+        ((byte*)newName.Raw)[nameLength] = 0;
         if (NativeForegroundDosVectors.SetProgramName(library, newName) == 0)
         {
             ioError = PublicShellFileServices.GetError(library);
