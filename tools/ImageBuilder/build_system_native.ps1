@@ -143,7 +143,7 @@ foreach ($item in @(
     # The current size optimizer can move small program entry labels away from
     # offset zero. Amiga HUNK commands enter the first CODE byte. Keep the large
     # Shell's size optimizations, but reject any nonzero entry for every output.
-    $sizeOptimizations = if ($item.Shell) { 'on' } else { 'off' }
+    $sizeOptimizations = if ($item.Shell) { 'on+frame' } else { 'off' }
     $arguments = @((Join-Path $frozen 'CopperSharp.Compiler.Cli.dll'), (Join-Path $frozen 'CopperOS.SystemImage.NativeRoot.dll'),
         '--entry', $item.Entry, '--platform', 'amiga', '--cpu', '68000', '--clr', 'always', '--exceptions', 'yolo', '--fpu', 'disabled',
         '--format', 'hunk', '--symbols', 'off', '--runtime', 'freestanding', '--memory', 'none', '--peephole', 'fixed-point', '--code-size-optimizations', $sizeOptimizations,
