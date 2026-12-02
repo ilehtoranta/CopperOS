@@ -71,7 +71,7 @@ internal static class PublicShellBackgroundCore
         APTR command, uint length, APTR continuation, BPTR currentDirectory,
         uint stack, uint stackPresent, int priority, uint priorityPresent)
     {
-        var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var dos = ShellDosLibrary.Open();
         if (dos.IsNull) return false;
         DOS.Error failure;
         var launched = false;
@@ -357,7 +357,7 @@ internal static class PublicShellBackgroundCore
         var directoryReady = true;
         if (directoryOffset != 0)
         {
-            var directoryDos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+            var directoryDos = ShellDosLibrary.Open();
             if (directoryDos.IsNull) directoryReady = false;
             else
             {
@@ -385,7 +385,7 @@ internal static class PublicShellBackgroundCore
             }
             if (owner.IsNotNull)
             {
-                var outcomeDos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+                var outcomeDos = ShellDosLibrary.Open();
                 if (outcomeDos.IsNotNull)
                 {
                     continuationError = PublicShellFileServices.GetError(outcomeDos);
@@ -398,7 +398,7 @@ internal static class PublicShellBackgroundCore
         }
         // Borrowed output is not closed by DOS on process exit. Complete the
         // Shell's buffered writes while that handle is still available.
-        var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var dos = ShellDosLibrary.Open();
         if (dos.IsNotNull)
         {
             var ioError = PublicShellFileServices.GetError(dos);

@@ -14,7 +14,7 @@ internal static class DosShellNativeForegroundCore
         out int result)
     {
         result = (int)ShellCommandResult.Error;
-        var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var library = ShellDosLibrary.Open();
         if (library.IsNull) return false;
         // RunCommand takes the Execute argument bytes separately from its name.
         // Reserve two quotes, an optional separator and a byte for the terminator.
@@ -79,7 +79,7 @@ internal static class DosShellNativeForegroundCore
         out int result)
     {
         result = (int)ShellCommandResult.Error;
-        var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var library = ShellDosLibrary.Open();
         if (library.IsNull) return false;
         // Public command lookup supplies a NUL-terminated name in the caller's
         // workspace, which remains live through resident acquisition or LoadSeg.

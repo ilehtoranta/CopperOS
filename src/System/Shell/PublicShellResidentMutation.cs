@@ -19,7 +19,7 @@ internal static class PublicShellResidentMutation
     /// <summary>Checks the published DOS version and vector extent before using V50 tags.</summary>
     public static bool SupportsDeferred()
     {
-        var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var dos = ShellDosLibrary.Open();
         if (dos.IsNull) return false;
         var supported = PublicShellResidentServices.SupportsTagVector(dos, -DosLvo.AddSegmentTagList);
         global::Amiga.Exec.CloseLibrary(dos);
@@ -55,7 +55,7 @@ internal static class PublicShellResidentMutation
     public static bool Manage(ref CopperSharpNativeDosPlatform memory,
         in ShellResidentManagementRequest request)
     {
-        var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var dos = ShellDosLibrary.Open();
         if (dos.IsNull) return false;
         var success = false;
         if (!IsTerminated(ref memory, request.Name, request.NameLength))

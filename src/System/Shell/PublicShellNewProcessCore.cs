@@ -29,7 +29,7 @@ internal static class PublicShellNewProcessCore
     public static unsafe bool Start(APTR cli, ShellLaunchKind kind, APTR window,
         uint windowLength, APTR from, uint fromLength, APTR continuation, BPTR currentDirectory)
     {
-        var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var dos = ShellDosLibrary.Open();
         if (dos.IsNull) return false;
         DOS.Error failure;
         var launched = false;
@@ -151,7 +151,7 @@ internal static class PublicShellNewProcessCore
         var owner = packet->Owner;
         var memory = new CopperSharpNativeDosPlatform();
         var cli = process->CommandLineInterface.Address;
-        var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var dos = ShellDosLibrary.Open();
         var result = 20u;
         var continuationError = 0;
         if (dos.IsNotNull && cli.IsNotNull && DosCommandLineInterfaceCodec.IsMapped(ref memory, cli))

@@ -12,7 +12,7 @@ internal static class PublicShellGlobalListing
         BPTR input, BPTR output, BPTR error, out int result)
     {
         result = (int)ShellCommandResult.Fail;
-        var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var library = ShellDosLibrary.Open();
         if (library.IsNull) return false;
         var process = global::Amiga.Exec.FindTask(CString.FromPointer(0));
         var cli = APTR.Null;

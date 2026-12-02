@@ -85,7 +85,7 @@ internal static class PublicShellResidentListing
     public static unsafe bool List(ref DosShellNativePlatform shell, APTR cli, BPTR output, uint includeSystem)
     {
         if (cli.IsNull || output.IsNull || includeSystem > 1) return false;
-        var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var dos = ShellDosLibrary.Open();
         if (dos.IsNull) return false;
         var memory = new CopperSharpNativeDosPlatform();
         var modern = PublicShellResidentServices.SupportsTagVector(dos, -DosLvo.FindSegmentTagList);

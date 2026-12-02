@@ -17,7 +17,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public readonly uint Reserved;
 	public bool TryFlushShellOutput(BPTR output)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellFileServices.Flush(library, output);
 		global::Amiga.Exec.CloseLibrary(library);
@@ -28,7 +28,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		length = 0;
 		if (buffer.IsNull || capacity < 2 || capacity > int.MaxValue ||
 			!IsMapped(buffer, capacity)) return false;
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var savedError = PublicShellFileServices.GetError(library);
 		WriteUInt8(buffer, 0, 0);
@@ -69,7 +69,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		directory = BPTR.Null; error = BPTR.Null;
 		var process = CurrentProcessForCli(cli);
 		if (process == null) return false;
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var savedError = PublicShellFileServices.GetError(library);
 		// CurrentDir exchanges a borrowed lock. Restore it immediately; neither
@@ -91,14 +91,14 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	}
 	public void CloseRunnerInput(BPTR input)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return;
 		_ = PublicShellFileServices.Close(library, input);
 		global::Amiga.Exec.CloseLibrary(library);
 	}
 	public void DeleteRunnerPath(APTR path)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return;
 		_ = PublicShellFileServices.Delete(library, path);
 		global::Amiga.Exec.CloseLibrary(library);
@@ -268,7 +268,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		uint pathCapacity, out uint pathLength)
 	{
 		pathLength = 0;
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull)
 		{
 			_ = SetShellError(DOS.Error.ObjectNotFound);
@@ -283,7 +283,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public bool TryChangeCurrentDirectory(APTR cli, APTR path,
 		uint pathLength)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull)
 		{
 			_ = SetShellError(DOS.Error.ObjectNotFound);
@@ -298,7 +298,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public bool TrySetAlias(APTR cli, APTR name, uint nameLength,
 		APTR replacement, uint replacementLength)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellVariableServices.Set(ref this, library, cli, name,
 			nameLength, replacement, replacementLength, true);
@@ -308,7 +308,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public bool TryRemoveAlias(APTR cli, APTR name, uint nameLength)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellVariableServices.Remove(ref this, library, cli, name, nameLength, true);
 		global::Amiga.Exec.CloseLibrary(library);
@@ -319,7 +319,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		uint capacity, out uint valueLength, out uint missing)
 	{
 		valueLength = 0; missing = 0;
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellVariableServices.Get(ref this, library, cli, name,
 			nameLength, value, capacity, true, out valueLength);
@@ -336,7 +336,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public bool TryUpdateCommandPath(APTR cli, APTR pathBuffer,
 		uint pathBytes, uint pathCount, uint operation, uint quiet)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull)
 		{
 			_ = SetShellError(DOS.Error.ObjectNotFound);
@@ -351,7 +351,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public bool TryWriteCommandPath(BPTR output, APTR cli, uint quiet)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull)
 		{
 			_ = SetShellError(DOS.Error.ObjectNotFound);
@@ -530,7 +530,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		}
 		else if (condition == (uint)ShellIfCondition.Exists)
 		{
-			var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+			var library = ShellDosLibrary.Open();
 			if (library.IsNull) return false;
 			var paths = new PublicShellPathPlatform(library);
 			if (!paths.TryEnterPathRequesters(noRequester, out var process,
@@ -870,7 +870,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 				out var publicOwner, out _, out _, out _)) return false;
 		if (publicOwner)
 		{
-			var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+			var library = ShellDosLibrary.Open();
 			if (library.IsNull) return false;
 			var savedError = PublicShellFileServices.GetError(library);
 			var ok = true;
@@ -1254,7 +1254,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		APTR template, uint templateLength, APTR resultArray, uint resultBytes,
 		out APTR rdArgs)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) { rdArgs = APTR.Null; return false; }
 		// Kickstart ReadArgs expects the caller to initialize its result slots;
 		// the former CopperStart-owned adapter cleared them on every call.
@@ -1275,7 +1275,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public bool TryReadScriptFilePrefix(APTR argumentText,
 		uint argumentLength, out uint consumed)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) { consumed = 0; return false; }
 		var result = PublicShellArgumentServices.ReadFirstItem(dos, argumentText,
 			argumentLength, out consumed);
@@ -1285,7 +1285,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public void FreeArgs(APTR rdArgs)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return;
 		PublicShellArgumentServices.Free(dos, rdArgs);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1294,7 +1294,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public bool TryGetLocalVariable(APTR cli, APTR name, uint nameLength,
 		APTR value, uint valueCapacity, out uint valueLength)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) { valueLength = 0; return false; }
 		var result = PublicShellVariableServices.Get(ref this, library, cli, name,
 			nameLength, value, valueCapacity, false, out valueLength);
@@ -1305,7 +1305,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public bool TrySetLocalVariable(APTR cli, APTR name, uint nameLength,
 		APTR value, uint valueLength)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellVariableServices.Set(ref this, library, cli, name, nameLength, value, valueLength, false);
 		global::Amiga.Exec.CloseLibrary(library);
@@ -1320,7 +1320,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public bool TryGetGlobalVariable(APTR name, uint nameLength, APTR value,
 		uint valueCapacity, out uint valueLength)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) { valueLength = 0; return false; }
 		var result = PublicShellVariableServices.GetGlobal(ref this, dos, name,
 			nameLength, value, valueCapacity, out valueLength);
@@ -1331,7 +1331,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public bool TrySetGlobalVariable(APTR name, uint nameLength, APTR value,
 		uint valueLength, uint save)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellVariableServices.SetGlobal(ref this, dos, name,
 			nameLength, value, valueLength, save);
@@ -1347,7 +1347,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public bool TryRemoveLocalVariable(APTR cli, APTR name, uint nameLength)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellVariableServices.Remove(ref this, library, cli, name, nameLength, false);
 		global::Amiga.Exec.CloseLibrary(library);
@@ -1356,7 +1356,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public bool TryRemoveGlobalVariable(APTR name, uint nameLength, uint save)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellVariableServices.RemoveGlobal(ref this, dos, name,
 			nameLength, save);
@@ -1369,7 +1369,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public bool TryWriteWhy(BPTR output, APTR cli)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellFaultServices.WriteWhy(ref this, dos, output, cli);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1378,7 +1378,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public bool TryWriteFault(BPTR output, APTR errorCodes, uint errorCount)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellFaultServices.WriteFaults(ref this, dos, output,
 			errorCodes, errorCount);
@@ -1389,7 +1389,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public bool TrySetPrompt(APTR cli, APTR value, uint valueLength,
 		uint reset)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellPromptServices.Set(ref this, dos, cli, value, valueLength, reset);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1398,7 +1398,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public bool TryWriteScriptPrompt(APTR cli, BPTR output)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellPromptServices.WritePrompt(dos, cli, output);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1409,7 +1409,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		uint destinationCapacity, out ShellScriptPromptTemplate template)
 	{
 		template = default;
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellPromptServices.CopyTemplate(dos, cli,
 			destination, destinationCapacity, out var length);
@@ -1424,7 +1424,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		in ShellScriptPromptSegment segment)
 	{
 		if (segment.Kind != ShellScriptPromptSegmentKind.Literal) return false;
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellPromptServices.WriteLiteral(dos, cli,
 			output, segment.Text, segment.Length);
@@ -1434,7 +1434,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public int Write(BPTR handle, APTR source, uint length)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return -1;
 		var result = PublicShellFileServices.Write(dos, handle, source, length);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1443,7 +1443,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public int Read(BPTR handle, APTR destination, uint length)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return -1;
 		var result = PublicShellFileServices.Read(dos, handle, destination, length);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1452,7 +1452,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	public int WriteByte(BPTR handle, byte value)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return -1;
 		var result = PublicShellFileServices.WriteByte(dos, handle, value);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1471,7 +1471,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	private BPTR OpenScriptOutput(APTR path, uint length, uint append)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return BPTR.Null;
 		var result = PublicShellFileServices.OpenOutput(dos, path, length, append);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1480,7 +1480,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	private bool CloseScriptFile(BPTR handle)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		var result = PublicShellFileServices.Close(dos, handle) != 0;
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1489,7 +1489,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	private int FileIsInteractive(BPTR handle)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return -1;
 		var result = PublicShellFileServices.IsInteractive(dos, handle);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1498,7 +1498,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	private BPTR CurrentInput()
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return BPTR.Null;
 		var result = PublicShellFileServices.Input(dos);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1507,7 +1507,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 
 	private APTR ReadScriptString(BPTR handle, APTR buffer, int capacity)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return APTR.Null;
 		var result = PublicShellFileServices.ReadString(dos, handle, buffer, capacity);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1517,7 +1517,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	/// <summary>Publishes an error through the current process's DOS interface.</summary>
 	public bool SetShellError(DOS.Error error)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		PublicShellFileServices.SetError(dos, error);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1527,7 +1527,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	private bool TryGetShellError(out int error)
 	{
 		error = 0;
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) return false;
 		error = PublicShellFileServices.GetError(dos);
 		global::Amiga.Exec.CloseLibrary(dos);
@@ -1609,7 +1609,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			_ = SetShellError(DOS.Error.ObjectWrongType);
 			return false;
 		}
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var commandLine = (CommandLineInterface*)cli.Raw;
 		commandLine->ReturnCode = diagnostics.ReturnCode;
@@ -1630,7 +1630,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		uint sourceLength, APTR destination, uint destinationCapacity,
 		out uint expanded, out uint expandedLength)
 	{
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) { expanded = 0; expandedLength = 0; return false; }
 		var result = PublicShellVariableServices.ExpandAlias(ref this, library, cli,
 			source, sourceLength, destination, destinationCapacity, out expanded, out expandedLength);
@@ -1643,7 +1643,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		out ShellScriptLookupResult lookup)
 	{
 		var dos = CreateDos();
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) { lookup = default; return false; }
 		var identity = ShellInternalCommandResolver.Resolve(ref this, name, nameLength);
 		var ignoreInternal = false;
@@ -1683,7 +1683,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		nextLine = currentLine;
 		nextOffset = currentOffset;
 		endOfFile = 0;
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		if (currentLine == uint.MaxValue || destination.IsNull || destinationCapacity < 2 ||
 			destinationCapacity > ScriptLineCapacity || destination.Raw > uint.MaxValue - destinationCapacity)
@@ -1726,7 +1726,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	public bool TryOpenScriptInput(APTR cli, APTR path, uint pathLength,
 		out BPTR handle)
 	{
-		var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var dos = ShellDosLibrary.Open();
 		if (dos.IsNull) { handle = BPTR.Null; return false; }
 		handle = PublicShellFileServices.OpenInput(dos, path, pathLength);
 		if (handle.IsNotNull) PublicShellFileServices.BufferOwnedScriptInput(dos, handle);
@@ -1762,7 +1762,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			path.Raw <= uint.MaxValue - pathLength - 1 &&
 			dos.IsMapped(path, pathLength + 1) &&
 			dos.ReadUInt8(path, unchecked((int)pathLength)) == 0)) return false;
-		var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+		var library = ShellDosLibrary.Open();
 		if (library.IsNull) return false;
 		var result = PublicShellFileServices.Delete(library, path) != 0;
 		global::Amiga.Exec.CloseLibrary(library);
@@ -1783,7 +1783,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
     public bool TrySelectScriptPromptDirectory(APTR cli, APTR path, uint capacity, ref uint length)
     {
         if (cli.IsNull) return false;
-        var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var library = ShellDosLibrary.Open();
         if (library.IsNull) return false;
         var pathPlatform = new PublicShellPathPlatform(library);
         var success = ShellScriptTemporaryPath.TrySelectPromptDirectory(ref pathPlatform, path, capacity, ref length);

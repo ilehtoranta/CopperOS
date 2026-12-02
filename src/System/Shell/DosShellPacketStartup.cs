@@ -15,7 +15,7 @@ internal static class DosShellPacketStartup
 
     public static unsafe uint Run(APTR task)
     {
-        var dos = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+        var dos = ShellDosLibrary.Open();
         if (dos.IsNull) return 20;
         var packet = ShellPacketDosVectors.WaitPkt(dos);
         if (packet.IsNull) { global::Amiga.Exec.CloseLibrary(dos); return 20; }

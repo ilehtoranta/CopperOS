@@ -86,7 +86,7 @@ internal static class DosShellNativeChildCore
 			// This entry consumes pr_Arguments directly. Drain only its startup
 			// input prefix before running the text, so System continue-input
 			// resumes the inherited stream without executing the command twice.
-			var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+			var library = ShellDosLibrary.Open();
 			if (library.IsNull)
 				return unchecked((uint)ShellCommandResult.Error);
 			var consumed = PublicShellArgumentServices.ConsumeInputPrefix(library,
@@ -144,7 +144,7 @@ internal static class DosShellNativeChildCore
 			}
 			else if (!endRequested)
 			{
-				var library = global::Amiga.Exec.OpenLibraryRaw("dos.library", 37);
+				var library = ShellDosLibrary.Open();
 				if (library.IsNull)
 				{
 					result = (int)ShellCommandResult.Error;
