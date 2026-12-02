@@ -422,91 +422,8 @@ public static partial class ShellScriptEngine
                 0);
         }
 
-        // A foreground external command keeps the current line and its
-        // resume cursor in the guest frame. Poll once and yield; never spin
-        // in the Shell or invoke child code recursively.
         if (state.PendingCommand.IsNotNull)
-        {
-            var promptCommandPending = state.PromptExpansion.Phase ==
-                ShellScriptPromptExpansionPhase.WaitingCommand;
-            if (!ShellProcessContinuationPolling.TryPoll(ref platform,
-                    state.Cli, state.PendingCommand, out var childState,
-                    out var childResult))
-            {
-                return WritePlatformFailure(in state, 0, out step);
-            }
-            if (childState is ShellProcessContinuationState.Pending or
-                ShellProcessContinuationState.Running)
-            {
-        return WriteStep(out step,
-                    ShellScriptStepStatus.Waiting,
-                    ShellInternalCommand.Unknown,
-                    state.LastResult,
-                    state.CurrentLine,
-                    state.CurrentOffset,
-                    0);
-            }
-			var continuation = state.PendingCommand;
-			if (!platform.TryReadContinuationDiagnostics(state.Cli,
-					continuation, out var childDiagnostics) ||
-				childDiagnostics.ReturnCode != childResult ||
-				!ShellProcessContinuationTeardown.TryRelease(ref platform,
-					state.Cli, continuation) ||
-				!ShellScriptFrameCodec.TrySetPendingCommand(ref platform,
-					frame, APTR.Null, 0, 0) ||
-				!platform.TryPublishCommandDiagnostics(state.Cli,
-					in childDiagnostics) ||
-				!ShellScriptFrameCodec.TryRecordResult(ref platform, frame,
-					childResult))
-			{
-				return WritePlatformFailure(in state, 0, out step);
-            }
-			var continueDeferredCommand =
-				state.DeferredCommand.Kind ==
-					ShellScriptDeferredCommandKind.OutputConcatenation ||
-				(state.DeferredCommand.Kind ==
-					ShellScriptDeferredCommandKind.ConditionalAnd &&
-					!MeetsFailureLimit(childResult, state.FailureLimit));
-			if (!promptCommandPending && !continueDeferredCommand &&
-				((state.DeferredCommand.Kind !=
-					ShellScriptDeferredCommandKind.None &&
-				  !ShellScriptFrameCodec.TrySetDeferredCommand(ref platform,
-					frame, default)) ||
-				 !Advance(ref platform, frame, state.PendingNextLine,
-					state.PendingNextOffset)))
-			{
-				return WritePlatformFailure(in state, 0, out step);
-			}
-			if (promptCommandPending)
-			{
-				if (!ShellScriptFrameCodec.TryReadPromptExpansion(ref platform,
-					frame, out var promptExpansion))
-				{
-					return WritePlatformFailure(in state, 0, out step);
-				}
-				promptExpansion.Phase =
-					ShellScriptPromptExpansionPhase.ReadingCapture;
-				if (!ShellScriptFrameCodec.TrySetPromptExpansion(ref platform,
-					frame, in promptExpansion))
-				{
-					return WritePlatformFailure(in state, 0, out step);
-				}
-			}
-			var concatenationPending = state.DeferredCommand.Kind ==
-				ShellScriptDeferredCommandKind.OutputConcatenation;
-			var childStatus = MeetsFailureLimit(childResult,
-				state.FailureLimit) && !promptCommandPending &&
-				!concatenationPending && (state.Flags & ShellScriptFrameFlags.Interactive) == 0
-				? ShellScriptStepStatus.FailureLimitExceeded
-				: ShellScriptStepStatus.Executed;
-		return WriteStep(out step,
-				childStatus,
-				ShellInternalCommand.Unknown,
-                childResult,
-                state.PendingNextLine,
-                state.PendingNextOffset,
-                0);
-        }
+            return ResumePendingCommand(ref platform, frame, in state, out step);
 
         // A pending child's completion belongs to DOS and returned above.
         // Start the next command with fresh process error state while the
@@ -698,9 +615,13 @@ public static partial class ShellScriptEngine
 			return FailAndAdvance(ref platform, frame, ShellScriptStepStatus.UnsupportedOperator,
 			    ShellInternalCommand.Unknown, nextLine, nextOffset, lineLength, out step);
 		}
-		var hasDeferredCommand = compoundStatus ==
-			(int)ShellScriptCompoundParseStatus.Operator;
-		var deferredText = compoundSplit.Deferred;
+		var deferredKind = ShellScriptDeferredCommandKind.None;
+		if (compoundStatus == (int)ShellScriptCompoundParseStatus.Operator)
+		{
+			deferredKind = compoundSplit.Operator == ShellScriptCompoundOperator.ConditionalAnd
+				? ShellScriptDeferredCommandKind.ConditionalAnd
+				: ShellScriptDeferredCommandKind.OutputConcatenation;
+		}
 		var commandSource = compoundSplit.First.Data;
 		var commandLength = compoundSplit.First.Length;
         if (state.ScriptKeyTemplateLength != 0)
@@ -985,7 +906,7 @@ public static partial class ShellScriptEngine
         if (diagnosticsCaptured && command != ShellInternalCommand.Quit &&
             (state.Flags & ShellScriptFrameFlags.Interactive) == 0 &&
             MeetsFailureLimit(commandResult, state.FailureLimit) &&
-            !(hasDeferredCommand && compoundSplit.Operator == ShellScriptCompoundOperator.OutputConcatenation))
+            deferredKind != ShellScriptDeferredCommandKind.OutputConcatenation)
             _ = ShellScriptDiagnostics.WriteReturnCode(ref platform, redirectionHandles.Error,
                 workspace.CommandName, commandNameLength, commandResult);
         if (!ShellRedirectionTransaction.Close(
@@ -1019,23 +940,12 @@ public static partial class ShellScriptEngine
 
 		if (pendingContinuation.IsNotNull)
 		{
-			var deferred = default(ShellScriptDeferredCommandState);
-			if (hasDeferredCommand)
-			{
-				deferred.Kind = compoundSplit.Operator ==
-					ShellScriptCompoundOperator.ConditionalAnd
-					? ShellScriptDeferredCommandKind.ConditionalAnd
-					: ShellScriptDeferredCommandKind.OutputConcatenation;
-				deferred.Text = deferredText;
-				deferred.NextLine = nextLine;
-				deferred.NextOffset = nextOffset;
-			}
 			if (!ShellProcessContinuationCodec.TryReadStatus(ref platform,
 					pendingContinuation, out var pendingState) ||
 				pendingState.ParentCli.Raw != state.Cli.Raw ||
-				(hasDeferredCommand &&
-				 !ShellScriptFrameCodec.TrySetDeferredCommand(ref platform,
-					frame, in deferred)) ||
+				(deferredKind != ShellScriptDeferredCommandKind.None &&
+				 !TryQueueDeferredCommand(ref platform, frame, deferredKind,
+					in compoundSplit.Deferred, nextLine, nextOffset)) ||
 				!ShellScriptFrameCodec.TrySetPendingCommand(ref platform,
 					frame, pendingContinuation, nextLine, nextOffset))
             {
@@ -1088,28 +998,15 @@ public static partial class ShellScriptEngine
 			(afterCommand.Flags & (ShellScriptFrameFlags.QuitRequested |
 				ShellScriptFrameFlags.EndRequested)) != 0 ||
 			(afterCommand.Flags & ShellScriptFrameFlags.Active) == 0;
-		var continueCompound = false;
-		var deferRightCommand = hasDeferredCommand &&
-			(compoundSplit.Operator ==
-				ShellScriptCompoundOperator.OutputConcatenation ||
+		var continueCompound = cursorUnchanged && !commandStopsShell &&
+			deferredKind != ShellScriptDeferredCommandKind.None &&
+			(deferredKind == ShellScriptDeferredCommandKind.OutputConcatenation ||
 			 !MeetsFailureLimit(commandResult, afterCommand.FailureLimit));
-		if (cursorUnchanged && !commandStopsShell && deferRightCommand)
-		{
-			var deferred = default(ShellScriptDeferredCommandState);
-			deferred.Kind = compoundSplit.Operator ==
-				ShellScriptCompoundOperator.ConditionalAnd
-				? ShellScriptDeferredCommandKind.ConditionalAnd
-				: ShellScriptDeferredCommandKind.OutputConcatenation;
-			deferred.Text = deferredText;
-			deferred.NextLine = nextLine;
-			deferred.NextOffset = nextOffset;
-			continueCompound = ShellScriptFrameCodec.TrySetDeferredCommand(
-				ref platform, frame, in deferred);
-		}
-		if ((cursorUnchanged && !commandStopsShell && deferRightCommand &&
-			!continueCompound) ||
-			(cursorUnchanged && !continueCompound &&
-			 !Advance(ref platform, frame, nextLine, nextOffset)))
+		if (cursorUnchanged &&
+			!(continueCompound
+				? TryQueueDeferredCommand(ref platform, frame, deferredKind,
+					in compoundSplit.Deferred, nextLine, nextOffset)
+				: Advance(ref platform, frame, nextLine, nextOffset)))
 		{
         return WriteStep(out step,
                 ShellScriptStepStatus.PlatformFailure,
@@ -1131,6 +1028,74 @@ public static partial class ShellScriptEngine
             nextLine,
             nextOffset,
             lineLength);
+    }
+
+    private static ShellScriptStepStatus ResumePendingCommand<TPlatform>(
+        ref TPlatform platform, APTR frame, in ShellScriptFrameState state,
+        out ShellScriptStepResult step)
+        where TPlatform : struct, IShellPlatform, IShellScriptPlatform
+    {
+        // Keep the resume cursor in the guest frame and yield if the child
+        // is still running.
+        var continuation = state.PendingCommand;
+        if (!ShellProcessContinuationPolling.TryPoll(ref platform, state.Cli,
+                continuation, out var childState, out var childResult))
+            return WritePlatformFailure(in state, 0, out step);
+        if (childState is ShellProcessContinuationState.Pending or ShellProcessContinuationState.Running)
+            return WriteStep(out step, ShellScriptStepStatus.Waiting, ShellInternalCommand.Unknown,
+                state.LastResult, state.CurrentLine, state.CurrentOffset, 0);
+
+        if (!platform.TryReadContinuationDiagnostics(state.Cli, continuation, out var childDiagnostics) ||
+            childDiagnostics.ReturnCode != childResult ||
+            !ShellProcessContinuationTeardown.TryRelease(ref platform, state.Cli, continuation) ||
+            !ShellScriptFrameCodec.TrySetPendingCommand(ref platform, frame, APTR.Null, 0, 0) ||
+            !platform.TryPublishCommandDiagnostics(state.Cli, in childDiagnostics) ||
+            !ShellScriptFrameCodec.TryRecordResult(ref platform, frame, childResult))
+            return WritePlatformFailure(in state, 0, out step);
+
+        var promptCommandPending = state.PromptExpansion.Phase ==
+            ShellScriptPromptExpansionPhase.WaitingCommand;
+        var deferredKind = state.DeferredCommand.Kind;
+        var concatenationPending = deferredKind == ShellScriptDeferredCommandKind.OutputConcatenation;
+        var meetsFailureLimit = MeetsFailureLimit(childResult, state.FailureLimit);
+        var continueDeferredCommand = concatenationPending ||
+            (deferredKind == ShellScriptDeferredCommandKind.ConditionalAnd && !meetsFailureLimit);
+        if (!promptCommandPending && !continueDeferredCommand &&
+            ((deferredKind != ShellScriptDeferredCommandKind.None &&
+              !ShellScriptFrameCodec.TrySetDeferredCommand(ref platform, frame, default)) ||
+             !Advance(ref platform, frame, state.PendingNextLine, state.PendingNextOffset)))
+            return WritePlatformFailure(in state, 0, out step);
+
+        if (promptCommandPending)
+        {
+            if (!ShellScriptFrameCodec.TryReadPromptExpansion(ref platform, frame, out var promptExpansion))
+                return WritePlatformFailure(in state, 0, out step);
+            promptExpansion.Phase = ShellScriptPromptExpansionPhase.ReadingCapture;
+            if (!ShellScriptFrameCodec.TrySetPromptExpansion(ref platform, frame, in promptExpansion))
+                return WritePlatformFailure(in state, 0, out step);
+        }
+
+        var childStatus = meetsFailureLimit && !promptCommandPending &&
+            !concatenationPending && (state.Flags & ShellScriptFrameFlags.Interactive) == 0
+            ? ShellScriptStepStatus.FailureLimitExceeded
+            : ShellScriptStepStatus.Executed;
+        return WriteStep(out step, childStatus, ShellInternalCommand.Unknown,
+            childResult, state.PendingNextLine, state.PendingNextOffset, 0);
+    }
+
+    private static bool TryQueueDeferredCommand<TPlatform>(
+        ref TPlatform platform, APTR frame, ShellScriptDeferredCommandKind kind,
+        in ShellScriptTextSlice text, uint nextLine, uint nextOffset)
+        where TPlatform : struct, IShellPlatform, IShellScriptPlatform
+    {
+        var deferred = new ShellScriptDeferredCommandState
+        {
+            Kind = kind,
+            Text = text,
+            NextLine = nextLine,
+            NextOffset = nextOffset,
+        };
+        return ShellScriptFrameCodec.TrySetDeferredCommand(ref platform, frame, in deferred);
     }
 
     private static ShellScriptStepStatus ApplyScriptDirective<TPlatform>(
