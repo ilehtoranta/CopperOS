@@ -45,112 +45,69 @@ public static class IfCommand
             return (int)ShellCommandResult.Error;
         }
 
-        uint condition = 0;
-        uint threshold = 0;
-        var thresholdCount = (parsed.Warn != 0 ? 1u : 0u) +
-            (parsed.Error != 0 ? 1u : 0u) +
-            (parsed.Fail != 0 ? 1u : 0u);
-        if (thresholdCount != 0)
+        // MorphOS selects the lowest supplied result threshold.
+        var threshold = parsed.Warn != 0 ? (uint)ShellCommandResult.Warn :
+            parsed.Error != 0 ? (uint)ShellCommandResult.Error :
+            parsed.Fail != 0 ? (uint)ShellCommandResult.Fail : 0u;
+        var left = parsed.Left;
+        var right = parsed.Equal;
+        var condition = ShellIfCondition.Equal;
+        var comparisonCount = right.IsNotNull ? 1u : 0u;
+        if (parsed.Greater.IsNotNull)
         {
-            condition = (uint)ShellIfCondition.PreviousResult;
-            // MorphOS selects the lowest supplied threshold.
-            threshold = parsed.Warn != 0 ? (uint)ShellCommandResult.Warn :
-                parsed.Error != 0 ? (uint)ShellCommandResult.Error :
-                (uint)ShellCommandResult.Fail;
+            right = parsed.Greater;
+            condition = ShellIfCondition.Greater;
+            comparisonCount++;
+        }
+        if (parsed.GreaterEqual.IsNotNull)
+        {
+            right = parsed.GreaterEqual;
+            condition = ShellIfCondition.GreaterEqual;
+            comparisonCount++;
         }
 
-        var comparisonCount = (parsed.Equal.IsNotNull ? 1u : 0u) +
-            (parsed.Greater.IsNotNull ? 1u : 0u) +
-            (parsed.GreaterEqual.IsNotNull ? 1u : 0u) +
-            (parsed.Exists.IsNotNull ? 1u : 0u);
-        if (comparisonCount != 0)
+        bool valid;
+        if (threshold != 0)
         {
-            if (thresholdCount != 0 || comparisonCount != 1)
-            {
-                platform.FreeArgs(rdArgs);
-                return (int)ShellCommandResult.Error;
-            }
-            condition = parsed.Equal.IsNotNull
-                ? (uint)ShellIfCondition.Equal
-                : parsed.Greater.IsNotNull
-                    ? (uint)ShellIfCondition.Greater
-                    : parsed.GreaterEqual.IsNotNull
-                        ? (uint)ShellIfCondition.GreaterEqual
-                        : (uint)ShellIfCondition.Exists;
+            condition = ShellIfCondition.PreviousResult;
+            valid = left.IsNull && comparisonCount == 0 && parsed.Exists.IsNull;
+        }
+        else if (parsed.Exists.IsNotNull)
+        {
+            condition = ShellIfCondition.Exists;
+            valid = left.IsNull && comparisonCount == 0;
+            left = parsed.Exists;
+        }
+        else
+        {
+            valid = left.IsNotNull && comparisonCount == 1;
         }
 
-        var needsLeft = condition != 0 &&
-            condition != (uint)ShellIfCondition.PreviousResult;
-        var needsRight = condition is (uint)ShellIfCondition.Equal or
-            (uint)ShellIfCondition.Greater or
-            (uint)ShellIfCondition.GreaterEqual;
-        if (condition == 0 ||
-            (condition == (uint)ShellIfCondition.PreviousResult &&
-             parsed.Left.IsNotNull) ||
-            (condition == (uint)ShellIfCondition.Exists &&
-             parsed.Left.IsNotNull) ||
-            (needsLeft && parsed.Left.IsNull && parsed.Exists.IsNull) ||
-            (needsRight && (parsed.Left.IsNull ||
-                (parsed.Equal.IsNull && parsed.Greater.IsNull &&
-                 parsed.GreaterEqual.IsNull))))
-        {
-            platform.FreeArgs(rdArgs);
-            return (int)ShellCommandResult.Error;
-        }
-
-        uint leftLength = 0;
-        uint rightLength = 0;
-        if (condition == (uint)ShellIfCondition.Exists)
-        {
-            if (!ReadArgsCommandSupport.CopyCString(ref platform,
-                    parsed.Exists,
-                    leftBuffer, leftCapacity, out leftLength))
-            {
-                platform.FreeArgs(rdArgs);
-                return (int)ShellCommandResult.Error;
-            }
-        }
-        else if (needsRight)
-        {
-            if (!ReadArgsCommandSupport.CopyCString(ref platform,
-                    parsed.Left,
-                    leftBuffer, leftCapacity, out leftLength))
-            {
-                platform.FreeArgs(rdArgs);
-                return (int)ShellCommandResult.Error;
-            }
-            var right = APTR.Null;
-            if (parsed.Equal.IsNotNull) right = parsed.Equal;
-            else if (parsed.Greater.IsNotNull) right = parsed.Greater;
-            else right = parsed.GreaterEqual;
-            if (!ReadArgsCommandSupport.CopyCString(ref platform, right,
-                    rightBuffer, rightCapacity, out rightLength))
-            {
-                platform.FreeArgs(rdArgs);
-                return (int)ShellCommandResult.Error;
-            }
-        }
+        var leftLength = 0u;
+        var rightLength = 0u;
+        var prepared = valid &&
+            (left.IsNull || ReadArgsCommandSupport.CopyCString(ref platform,
+                left, leftBuffer, leftCapacity, out leftLength)) &&
+            (right.IsNull || ReadArgsCommandSupport.CopyCString(ref platform,
+                right, rightBuffer, rightCapacity, out rightLength));
         platform.FreeArgs(rdArgs);
+        if (!prepared) return (int)ShellCommandResult.Error;
 
         var leftArgument = leftBuffer;
-        if (!needsLeft) leftArgument = APTR.FromPointer(0);
+        if (left.IsNull) leftArgument = APTR.Null;
         var rightArgument = rightBuffer;
-        if (!needsRight) rightArgument = APTR.FromPointer(0);
-        var leftArgumentLength = leftLength;
-        if (!needsLeft) leftArgumentLength = 0u;
-        var rightArgumentLength = rightLength;
-        if (!needsRight) rightArgumentLength = 0u;
+        if (right.IsNull) rightArgument = APTR.Null;
         return platform.TryEvaluateIf(
                 invocation.Cli,
-                condition,
+                (uint)condition,
                 threshold,
                 parsed.Not != 0 ? 1u : 0u,
                 parsed.NoRequester != 0 ? 1u : 0u,
                 parsed.Value != 0 ? 1u : 0u,
                 leftArgument,
-                leftArgumentLength,
+                leftLength,
                 rightArgument,
-                rightArgumentLength)
+                rightLength)
             ? (int)ShellCommandResult.Ok
             : (int)ShellCommandResult.Fail;
     }

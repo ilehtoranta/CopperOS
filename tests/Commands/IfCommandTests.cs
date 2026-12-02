@@ -146,6 +146,11 @@ public sealed class IfCommandTests
     [InlineData("EQ one two extra")]
     [InlineData("WARN UNKNOWN")]
     [InlineData("UNKNOWN")]
+    [InlineData("WARN one EQ one")]
+    [InlineData("one EQ one GT zero")]
+    [InlineData("one GT zero GE zero")]
+    [InlineData("EXISTS SYS: EQ one")]
+    [InlineData("one EXISTS SYS:")]
     public void If_rejects_missing_extra_conflicting_or_unknown_conditions(
         string commandLine)
     {
@@ -167,6 +172,7 @@ public sealed class IfCommandTests
 
         Assert.Equal((int)ShellCommandResult.Error, result);
         Assert.Equal(0, platform.Store.IfCount);
+        Assert.Equal(platform.Store.ReadArgsCount, platform.Store.FreeArgsCount);
     }
 
     [Fact]
