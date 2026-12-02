@@ -714,9 +714,7 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 			return ShellScriptExecutionStatus.Failed;
 		}
 		var frame = dos.AllocateGuest(ShellScriptFrameCodec.Size);
-		var runner = APTR.Null;
-		var fixedWorkspace = APTR.Null;
-		if (frame.IsNotNull) ShellRunnerArena.TryAllocate(ref this, true, out runner, out fixedWorkspace);
+		var runner = frame.IsNull ? APTR.Null : ShellRunnerArena.AllocateClearedPacked(ref this);
 		// An unknown first line can declare .KEY. Named file scripts use the pre-scan.
 		var errorCodes = scriptSourcePathLength == 0 ? dos.AllocateGuest(ScriptErrorCodeCapacity) : APTR.Null;
 		var keyTemplate = scriptSourcePathLength == 0 ? dos.AllocateGuest(ScriptLineCapacity) : APTR.Null;
@@ -725,7 +723,8 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 		if (runner.IsNull || !dos.IsMapped(frame, ShellScriptFrameCodec.Size) ||
 			(keyTemplate.IsNotNull && !dos.IsMapped(keyTemplate, ScriptLineCapacity)) ||
 			(interactiveReader && promptTemplate.IsNull)) goto AllocationFailed;
-		// The arena cleared and validated the whole unpublished runner and its workspace.
+		// Allocation cleared and validated the whole unpublished runner and its workspace.
+		var fixedWorkspace = APTR.FromPointer(runner.Raw + ShellRunnerBuffers.RecordSize);
 		var stored = (ShellScriptRunnerRecord*)runner.Raw;
 		stored->Cli = cli;
 		stored->Frame = frame;
