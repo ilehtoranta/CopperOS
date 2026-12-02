@@ -146,7 +146,8 @@ public static unsafe class ShellCommandPath
         if (!Validate(ref platform, previous) || !Validate(ref platform, requested) ||
             !Disjoint(ref platform, previous, requested)) return false;
 
-        if (operation == PathCommand.OperationRemove)
+        var removing = operation == PathCommand.OperationRemove;
+        if (removing)
         {
             var cursor = requested;
             while (cursor.IsNotNull)
@@ -161,33 +162,31 @@ public static unsafe class ShellCommandPath
 
         var candidate = BPTR.Null;
         var tail = APTR.Null;
-        var source = operation == PathCommand.OperationReset ? BPTR.Null : previous;
-        while (source.IsNotNull)
+        var addingRequested = operation == PathCommand.OperationReset;
+        var source = previous;
+        if (addingRequested) source = requested;
+        while (true)
         {
+            if (source.IsNull)
+            {
+                if (addingRequested || removing) break;
+                addingRequested = true;
+                source = requested;
+                continue;
+            }
             if (!TryReadNode(ref platform, source, out var next, out var directory))
             { failure = ShellCommandPathFailure.Invalid; return Fail(ref platform, candidate); }
-            var include = true;
-            if (operation == PathCommand.OperationRemove &&
-                !Contains(ref platform, requested, directory, out include))
-            { failure = ShellCommandPathFailure.Platform; return Fail(ref platform, candidate); }
-            if (operation == PathCommand.OperationRemove) include = !include;
-            if (include && !Append(ref platform, directory, ref candidate, ref tail, out failure))
-                return Fail(ref platform, candidate);
             source = next;
-        }
-        if (operation != PathCommand.OperationRemove)
-        {
-            source = requested;
-            while (source.IsNotNull)
+            if (removing || addingRequested)
             {
-                if (!TryReadNode(ref platform, source, out var next, out var directory))
-                { failure = ShellCommandPathFailure.Invalid; return Fail(ref platform, candidate); }
-                if (!Contains(ref platform, candidate, directory, out var present))
+                var matchList = candidate;
+                if (removing) matchList = requested;
+                if (!Contains(ref platform, matchList, directory, out var present))
                 { failure = ShellCommandPathFailure.Platform; return Fail(ref platform, candidate); }
-                if (!present && !Append(ref platform, directory, ref candidate, ref tail, out failure))
-                    return Fail(ref platform, candidate);
-                source = next;
+                if (present) continue;
             }
+            if (!Append(ref platform, directory, ref candidate, ref tail, out failure))
+                return Fail(ref platform, candidate);
         }
 #if COPPEROS_NATIVE_SHELL
         commandLine->CommandDirectory = candidate;

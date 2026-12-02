@@ -72,8 +72,7 @@ public unsafe struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
             buffer.IsNull || capacity == 0 || capacity > int.MaxValue || !IsMapped(buffer, capacity))
         { SetPathError((int)DOS.Error.ObjectWrongType); return false; }
         if (PublicShellPathVectors.GetCurrentDirName(Dos, buffer, (int)capacity) == 0) return false;
-        var text = (byte*)buffer.Raw;
-        while (length < capacity && text[length] != 0) length++;
+        length = NameLength(buffer, capacity);
         if (length == capacity) { SetPathError((int)DOS.Error.BufferOverflow); return false; }
         SetPathError(0);
         return true;
@@ -118,57 +117,59 @@ public unsafe struct PublicShellPathPlatform : IShellPackedCommandPathPlatform
             !TryEnterPathRequesters(quiet, out var process, out var previousWindow))
         { SetPathError((int)DOS.Error.ObjectWrongType); return false; }
         var path = new ShellCommandPathCursor(((CommandLineInterface*)cli.Raw)->CommandDirectory);
-        var wroteHeader = WriteLiteral(output, "Current_directory\n");
-        var error = wroteHeader ? 0 : GetPathError();
-        if (!wroteHeader && error == 0) error = (int)DOS.Error.ObjectWrongType;
+        var error = WritePathText(output, APTR.FromPointer(CString.ToUInt32("Current_directory\n")), 18);
         if (error == 0 && path.Current.IsNotNull) SetPathError(0);
+        var buffer = APTR.Null;
+        var capacity = 256u;
         while (error == 0 && path.Current.IsNotNull)
         {
             if (!ShellCommandPath.TryAdvance(ref this, ref path, out var directory))
             { error = (int)DOS.Error.ObjectWrongType; break; }
-            var capacity = 256u;
-            var written = false;
-            while (capacity <= 65536)
+            if (buffer.IsNull) buffer = Allocate(capacity + 1);
+            while (buffer.IsNotNull)
             {
-                var buffer = Allocate(capacity + 1);
-                if (buffer.IsNull) { error = (int)DOS.Error.NoFreeStore; break; }
                 SetPathError(0);
-                var named = PublicShellPathVectors.NameFromLock(Dos, directory, buffer, (int)capacity) != 0;
-                error = GetPathError();
-                if (named)
+                if (PublicShellPathVectors.NameFromLock(Dos, directory, buffer, (int)capacity) != 0)
                 {
-                    var length = 0u;
-                    var text = (byte*)buffer.Raw;
-                    while (length < capacity && text[length] != 0) length++;
+                    var length = NameLength(buffer, capacity);
                     if (length == capacity) error = (int)DOS.Error.BufferOverflow;
                     else
                     {
-                        text[length] = (byte)'\n';
-                        written = PublicShellPathVectors.Write(Dos, output, buffer, (int)(length + 1)) == (int)(length + 1);
-                        error = written ? 0 : GetPathError();
+                        ((byte*)buffer.Raw)[length] = (byte)'\n';
+                        error = WritePathText(output, buffer, (int)(length + 1));
                     }
+                    break;
                 }
+                error = GetPathError();
+                if (error == 0) error = (int)DOS.Error.ObjectWrongType;
+                if (capacity == 65536 || (error != (int)DOS.Error.LineTooLong &&
+                    error != (int)DOS.Error.BufferOverflow)) break;
                 Free(buffer, capacity + 1);
-                if (written) break;
-                if (named || (error != (int)DOS.Error.LineTooLong && error != (int)DOS.Error.BufferOverflow)) break;
                 capacity <<= 1;
+                buffer = Allocate(capacity + 1);
             }
-            if (!written)
-            { if (error == 0) error = (int)DOS.Error.ObjectWrongType; break; }
+            if (buffer.IsNull) error = (int)DOS.Error.NoFreeStore;
         }
-        if (error == 0 && !WriteLiteral(output, "C:\n"))
-            error = GetPathError() != 0 ? GetPathError() : (int)DOS.Error.ObjectWrongType;
+        if (buffer.IsNotNull) Free(buffer, capacity + 1);
+        if (error == 0) error = WritePathText(output, APTR.FromPointer(CString.ToUInt32("C:\n")), 3);
         ExitPathRequesters(process, previousWindow);
         SetPathError(error);
         return error == 0;
     }
-    private bool WriteLiteral(BPTR output, CString text)
+
+    private int WritePathText(BPTR output, APTR text, int length)
     {
-        var address = APTR.FromPointer(CString.ToUInt32(text));
-        var length = 0;
-        var bytes = (byte*)address.Raw;
-        while (bytes[length] != 0) length++;
-        return PublicShellPathVectors.Write(Dos, output, address, length) == length;
+        if (PublicShellPathVectors.Write(Dos, output, text, length) == length) return 0;
+        var error = GetPathError();
+        return error == 0 ? (int)DOS.Error.ObjectWrongType : error;
+    }
+
+    private static uint NameLength(APTR buffer, uint capacity)
+    {
+        var length = 0u;
+        var text = (byte*)buffer.Raw;
+        while (length < capacity && text[length] != 0) length++;
+        return length;
     }
     public bool IsMapped(APTR address, uint size) => address.IsNotNull && address.Raw <= uint.MaxValue - size;
     public byte ReadUInt8(APTR address, int offset = 0) => APTR.ReadUInt8(address, offset);
