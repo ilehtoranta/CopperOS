@@ -41,21 +41,10 @@ public static class FailatCommand
                     out var currentFailureLimit))
                 return (int)ShellCommandResult.Fail;
             // V40 displays a label before the numeric threshold.
-            if (platform.WriteByte(invocation.Output, (byte)'F') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)'a') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)'i') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)'l') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)' ') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)'l') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)'i') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)'m') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)'i') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)'t') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)':') < 0 ||
-                platform.WriteByte(invocation.Output, (byte)' ') < 0)
-                return (int)ShellCommandResult.Error;
-            return ShellUnsignedOutput.WriteLine(ref platform,
-                invocation.Output, currentFailureLimit);
+            return ShellByteOutput.WriteLiteral(ref platform, invocation.Output, "Fail limit: ") &&
+                ShellByteOutput.WriteUnsigned(ref platform, invocation.Output, currentFailureLimit) &&
+                platform.WriteByte(invocation.Output, (byte)'\n') >= 0
+                ? (int)ShellCommandResult.Ok : (int)ShellCommandResult.Error;
         }
 
         if (!ReadArgsLongValueRecordCodec.TryRead(ref platform,

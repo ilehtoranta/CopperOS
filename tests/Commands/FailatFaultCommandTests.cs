@@ -120,11 +120,13 @@ public sealed class FailatFaultCommandTests
         Assert.Equal(0, platform.Store.WriteFailureLimitCount);
     }
 
-    [Fact]
-    public void Failat_without_an_argument_displays_the_current_cli_limit()
+    [Theory]
+    [InlineData(5u, "5")]
+    [InlineData(uint.MaxValue, "4294967295")]
+    public void Failat_without_an_argument_displays_the_current_cli_limit(uint limit, string text)
     {
         EchoCommandTests.TestShellPlatform platform = new();
-        platform.Store.FailureLimit = 5;
+        platform.Store.FailureLimit = limit;
         CommandInvocation invocation = CreateInvocation(APTR.Null, 0);
 
         int result = FailatCommand.Execute(
@@ -134,10 +136,28 @@ public sealed class FailatFaultCommandTests
             32);
 
         Assert.Equal((int)ShellCommandResult.Ok, result);
-        Assert.Equal("Fail limit: 5\n", platform.Store.OutputText);
+        Assert.Equal("Fail limit: " + text + "\n", platform.Store.OutputText);
         Assert.Equal(0, platform.Store.WriteFailureLimitCount);
         Assert.Equal(1, platform.Store.ReadArgsCount);
         Assert.Equal(1, platform.Store.FreeArgsCount);
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(13)]
+    [InlineData(14)]
+    public void Failat_stops_at_the_first_output_error(int failedByte)
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        platform.Store.FailureLimit = 21;
+        platform.Store.FailByteWriteAt = failedByte;
+        var invocation = CreateInvocation(APTR.Null, 0);
+
+        var result = FailatCommand.Execute(ref platform, in invocation, new APTR(80), 32);
+
+        Assert.Equal((int)ShellCommandResult.Error, result);
+        Assert.Equal("Fail limit: 21\n"[..failedByte], platform.Store.OutputText);
+        Assert.Equal(failedByte + 1, platform.Store.ByteWriteAttempts);
     }
 
     [Fact]

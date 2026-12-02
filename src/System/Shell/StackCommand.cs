@@ -56,8 +56,10 @@ public static class StackCommand
                     invocation.Cli,
                     out var currentStack) || currentStack < 0)
                 return (int)ShellCommandResult.Fail;
-            return ShellUnsignedOutput.WriteStackLine(ref platform,
-                invocation.Output, (uint)currentStack);
+            return ShellByteOutput.WriteLiteral(ref platform, invocation.Output, "Current stack size is ") &&
+                ShellByteOutput.WriteUnsigned(ref platform, invocation.Output, (uint)currentStack) &&
+                ShellByteOutput.WriteLiteral(ref platform, invocation.Output, " bytes\n")
+                ? (int)ShellCommandResult.Ok : (int)ShellCommandResult.Error;
         }
 
         if (requestedStack == 0 || requestedStack > int.MaxValue)

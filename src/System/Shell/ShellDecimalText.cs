@@ -8,14 +8,16 @@ internal static class ShellDecimalText
     // The destination has StorageBytes available. Return the number of bytes written.
     internal static unsafe uint Write(byte* text, int value)
     {
-        var output = text;
         var number = unchecked((uint)value);
-        if (value < 0)
-        {
-            *output++ = (byte)'-';
-            number = unchecked(0u - number);
-        }
-        var end = output + MaximumDigits;
+        if (value >= 0) return WriteUnsigned(text, number);
+        *text = (byte)'-';
+        return 1 + WriteUnsigned(text + 1, unchecked(0u - number));
+    }
+
+    internal static unsafe uint WriteUnsigned(byte* text, uint number)
+    {
+        var output = text;
+        var end = text + MaximumDigits;
         var digit = end;
         // Generate the decimal suffix backwards, then move it to the prefix.
         do

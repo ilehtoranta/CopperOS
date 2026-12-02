@@ -14,13 +14,7 @@ public static class ShellResidentListFormatter
 {
     public static bool WriteHeader<TPlatform>(ref TPlatform platform, BPTR output)
         where TPlatform : struct, IShellResidentListWriter =>
-#if COPPEROS_NATIVE_SHELL
-        Literal(ref platform, output, "NAME              USE COUNT\n\n");
-#else
-        Word(ref platform, output, 0x4e414d45, 4) && Spaces(ref platform, output, 14) &&
-        Word(ref platform, output, 0x55534520, 4) && Word(ref platform, output, 0x434f554e, 4) &&
-        Word(ref platform, output, 0x540a0a00, 3);
-#endif
+        ShellByteOutput.WriteLiteral(ref platform, output, "NAME              USE COUNT\n\n");
 
     public static bool WriteInternals<TPlatform>(ref TPlatform platform, APTR cli, BPTR output)
         where TPlatform : struct, IShellResidentListWriter
@@ -55,11 +49,7 @@ public static class ShellResidentListFormatter
         if (useCount == -2) return InternalSuffix(ref platform, output, length);
         if (!Spaces(ref platform, output, length < 18 ? 18 - length : 0)) return false;
         if (useCount == -1)
-#if COPPEROS_NATIVE_SHELL
-            return Literal(ref platform, output, "SYSTEM\n");
-#else
-            return Word(ref platform, output, 0x53595354, 4) && Word(ref platform, output, 0x454d0a00, 3);
-#endif
+            return ShellByteOutput.WriteLiteral(ref platform, output, "SYSTEM\n");
         if (useCount < 0) return false;
         // The Shell owns one use of an admitted resident; V40 displays the
         // count above that ownership, including -1 for an AddSegment count 0.
@@ -74,21 +64,7 @@ public static class ShellResidentListFormatter
     private static bool InternalSuffix<TPlatform>(ref TPlatform platform, BPTR output, uint length)
         where TPlatform : struct, IShellResidentListWriter =>
         Spaces(ref platform, output, length < 18 ? 18 - length : 0) &&
-#if COPPEROS_NATIVE_SHELL
-        Literal(ref platform, output, "INTERNAL\n");
-
-    private static unsafe bool Literal<TPlatform>(ref TPlatform platform, BPTR output, CString text)
-        where TPlatform : struct, IShellResidentListWriter
-    {
-        var bytes = (byte*)CString.ToUInt32(text);
-        while (*bytes != 0)
-            if (platform.WriteByte(output, *bytes++) < 0) return false;
-        return true;
-    }
-#else
-        Word(ref platform, output, 0x494e5445, 4) && Word(ref platform, output, 0x524e414c, 4) &&
-        platform.WriteByte(output, (byte)'\n') >= 0;
-#endif
+        ShellByteOutput.WriteLiteral(ref platform, output, "INTERNAL\n");
 
     private static bool Spaces<TPlatform>(ref TPlatform platform, BPTR output, uint count)
         where TPlatform : struct, IShellResidentListWriter
