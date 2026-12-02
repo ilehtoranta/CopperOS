@@ -89,6 +89,26 @@ public sealed class ResidentCommandTests
         Assert.Equal(1u, platform.Store.ResidentDefer);
     }
 
+    [Theory]
+    [InlineData(2u)]
+    [InlineData(uint.MaxValue - 1u)]
+    public void Resident_rejects_an_invalid_DOS_switch_value(uint value)
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        platform.Store.ResidentSwitchValue = value;
+        const string commandLine = "MyCmd SYS:C/MyCmd ADD";
+        var source = platform.Store.PutAt(16, commandLine);
+        var invocation = CreateInvocation(source, commandLine.Length);
+
+        var result = ResidentCommand.Execute(ref platform, in invocation,
+            new APTR(80), 128, new APTR(480), 64, new APTR(560), 128,
+            new APTR(704), 64);
+
+        Assert.Equal((int)ShellCommandResult.Error, result);
+        Assert.Equal(0, platform.Store.ResidentCount);
+        Assert.Equal(1, platform.Store.FreeArgsCount);
+    }
+
     [Fact]
     public void Resident_defaults_file_admission_to_replace()
     {
@@ -159,6 +179,23 @@ public sealed class ResidentCommandTests
         int result = ResidentCommand.Execute(ref platform, in invocation,
             new APTR(80), 128, new APTR(480), 64, new APTR(560), 128,
             new APTR(704), 64);
+
+        Assert.Equal((int)ShellCommandResult.Error, result);
+        Assert.Equal(0, platform.Store.ResidentCount);
+        Assert.Equal(1, platform.Store.FreeArgsCount);
+    }
+
+    [Fact]
+    public void Resident_frees_ReadArgs_when_an_optional_copy_does_not_fit()
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        const string commandLine = "MyAlias ALIAS ExistingCommand";
+        var source = platform.Store.PutAt(16, commandLine);
+        var invocation = CreateInvocation(source, commandLine.Length);
+
+        var result = ResidentCommand.Execute(ref platform, in invocation,
+            new APTR(80), 128, new APTR(480), 64, new APTR(560), 128,
+            new APTR(704), 4);
 
         Assert.Equal((int)ShellCommandResult.Error, result);
         Assert.Equal(0, platform.Store.ResidentCount);

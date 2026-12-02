@@ -11,7 +11,7 @@ namespace CopperOS.Shell;
 /// </summary>
 public static class ResidentCommand
 {
-    public static int Execute<TPlatform>(
+    public static unsafe int Execute<TPlatform>(
         ref TPlatform platform,
         in CommandInvocation invocation,
         APTR tokenBuffer,
@@ -41,112 +41,100 @@ public static class ResidentCommand
                 ResidentReadArgsResultRecord.Size, out var resultArray, out var rdArgs))
             return (int)ShellCommandResult.Error;
 
-        if (!ResidentReadArgsResultRecordCodec.TryRead(ref platform,
-                resultArray, out var parsed))
+#if COPPEROS_NATIVE_SHELL
+        var read = ShellReadArgsResultCursorCodec.IsMappedRecord(ref platform,
+            resultArray, ResidentReadArgsResultRecord.Size);
+        var parsed = (ResidentReadArgsResultRecord*)resultArray.Raw;
+#else
+        var read = ResidentReadArgsResultRecordCodec.TryRead(ref platform, resultArray, out var decoded);
+        var parsed = &decoded;
+#endif
+        var request = default(ShellResidentManagementRequest);
+        var prepared = false;
+        if (read)
         {
-            platform.FreeArgs(rdArgs);
-            return (int)ShellCommandResult.Error;
+            request.Name = parsed->Name;
+            request.File = parsed->File;
+            request.Alias = parsed->Alias;
+            prepared = CopyOptional(ref platform, ref request.Name, nameBuffer, nameCapacity,
+                    out request.NameLength) &&
+                CopyOptional(ref platform, ref request.File, fileBuffer, fileCapacity,
+                    out request.FileLength) &&
+                CopyOptional(ref platform, ref request.Alias, aliasBuffer, aliasCapacity,
+                    out request.AliasLength) &&
+                ValidSwitchResult(parsed->Remove) && ValidSwitchResult(parsed->Add) &&
+                ValidSwitchResult(parsed->Replace) && ValidSwitchResult(parsed->Force) &&
+                ValidSwitchResult(parsed->System) && ValidSwitchResult(parsed->Defer);
+            if (prepared)
+            {
+                // Both accepted true results have the low bit set.
+                request.Remove = parsed->Remove & 1u;
+                request.Add = parsed->Add & 1u;
+                request.Replace = parsed->Replace & 1u;
+                request.RequireExisting = request.Replace;
+                request.Force = parsed->Force & 1u;
+                request.System = parsed->System & 1u;
+                request.Defer = parsed->Defer & 1u;
+            }
         }
-
-        if (!CopyOptional(ref platform, ref parsed.Name, nameBuffer, nameCapacity,
-                out var nameLength) ||
-            !CopyOptional(ref platform, ref parsed.File, fileBuffer, fileCapacity,
-                out var fileLength) ||
-            !CopyOptional(ref platform, ref parsed.Alias, aliasBuffer, aliasCapacity,
-                out var aliasLength))
-        {
-            platform.FreeArgs(rdArgs);
-            return (int)ShellCommandResult.Error;
-        }
-
         platform.FreeArgs(rdArgs);
+        if (!prepared) return (int)ShellCommandResult.Error;
 
-        if (!ValidSwitchResult(parsed.Remove) ||
-            !ValidSwitchResult(parsed.Add) ||
-            !ValidSwitchResult(parsed.Replace) ||
-            !ValidSwitchResult(parsed.Force) ||
-            !ValidSwitchResult(parsed.System) ||
-            !ValidSwitchResult(parsed.Defer))
-            return (int)ShellCommandResult.Error;
-
-        // Both accepted true results have the low bit set.
-        var remove = parsed.Remove & 1u;
-        var add = parsed.Add & 1u;
-        var replace = parsed.Replace & 1u;
-        var force = parsed.Force & 1u;
-        var system = parsed.System & 1u;
-        var defer = parsed.Defer & 1u;
-        var operationCount = remove + add + replace;
-        var aliasOperation = parsed.Alias.IsNotNull;
-        var internalCommand = nameLength == 0
-            ? ShellInternalCommand.Unknown
-            : ShellInternalCommandResolver.Resolve(ref platform, nameBuffer,
-                nameLength);
-        if (!aliasOperation && parsed.File.IsNull && internalCommand !=
-                ShellInternalCommand.Unknown && operationCount == 1 &&
-            (remove != 0 || replace != 0))
+        var operationCount = request.Remove + request.Add + request.Replace;
+        var aliasOperation = request.Alias.IsNotNull;
+        if (!aliasOperation && request.File.IsNull && request.NameLength != 0 &&
+            operationCount == 1 && (request.Remove != 0 || request.Replace != 0))
         {
-            if (!platform.TryGetInternalCommandEnabled(invocation.Cli,
-                    (uint)internalCommand, out var enabled))
-                return (int)ShellCommandResult.Fail;
-            if (remove != 0 || (replace != 0 && enabled == 0))
-                return platform.TrySetInternalCommandEnabled(invocation.Cli,
-                        (uint)internalCommand, remove != 0 ? 0u : 1u)
-                    ? (int)ShellCommandResult.Ok
-                    : (int)ShellCommandResult.Fail;
+            var internalCommand = ShellInternalCommandResolver.Resolve(ref platform,
+                request.Name, request.NameLength);
+            if (internalCommand != ShellInternalCommand.Unknown)
+            {
+                if (!platform.TryGetInternalCommandEnabled(invocation.Cli,
+                        (uint)internalCommand, out var enabled))
+                    return (int)ShellCommandResult.Fail;
+                if (request.Remove != 0 || enabled == 0)
+                    return platform.TrySetInternalCommandEnabled(invocation.Cli,
+                            (uint)internalCommand, request.Remove != 0 ? 0u : 1u)
+                        ? (int)ShellCommandResult.Ok
+                        : (int)ShellCommandResult.Fail;
+            }
         }
         // A lone NAME is a filename, even without a directory component.
         // Remove instead identifies an existing resident entry by name.
-        if (!aliasOperation && remove == 0 && parsed.File.IsNull &&
-            parsed.Name.IsNotNull)
+        if (!aliasOperation && request.Remove == 0 && request.File.IsNull &&
+            request.Name.IsNotNull)
         {
             if (!ReadArgsCommandSupport.CopyCString(ref platform, nameBuffer,
-                    fileBuffer, fileCapacity, out fileLength))
+                    fileBuffer, fileCapacity, out request.FileLength))
                 return (int)ShellCommandResult.Error;
-            parsed.File = fileBuffer;
-            parsed.Name = APTR.Null;
+            request.File = fileBuffer;
+            request.Name = APTR.Null;
         }
-        if (!aliasOperation && parsed.Name.IsNull && parsed.File.IsNotNull)
+        if (!aliasOperation && request.Name.IsNull && request.File.IsNotNull)
         {
-            var part = FilePartOffset(ref platform, fileBuffer, fileLength);
+            var part = FilePartOffset(ref platform, fileBuffer, request.FileLength);
             if (!ReadArgsCommandSupport.CopyCString(ref platform,
                     APTR.FromPointer(fileBuffer.Raw + part), nameBuffer,
-                    nameCapacity, out nameLength))
+                    nameCapacity, out request.NameLength))
                 return (int)ShellCommandResult.Error;
-            parsed.Name = nameBuffer;
+            request.Name = nameBuffer;
         }
         if (operationCount > 1 ||
-            (aliasOperation && (parsed.File.IsNotNull || remove != 0 ||
-                force != 0 || defer != 0)) ||
-            (!aliasOperation && parsed.File.IsNull &&
-                (add != 0 || force != 0 || defer != 0)))
+            (aliasOperation && (request.File.IsNotNull || request.Remove != 0 ||
+                request.Force != 0 || request.Defer != 0)) ||
+            (!aliasOperation && request.File.IsNull &&
+                (request.Add != 0 || request.Force != 0 || request.Defer != 0)))
             return (int)ShellCommandResult.Error;
 
-        if (parsed.Name.IsNull && parsed.File.IsNull && !aliasOperation && remove == 0)
-            return platform.TryListResidents(invocation.Cli, invocation.Output, system)
+        if (request.Name.IsNull && request.File.IsNull && !aliasOperation && request.Remove == 0)
+            return platform.TryListResidents(invocation.Cli, invocation.Output, request.System)
                 ? (int)ShellCommandResult.Ok : (int)ShellCommandResult.Warn;
         if (operationCount == 0)
         {
-            if (aliasOperation) add = 1;
-            else replace = 1;
+            if (aliasOperation) request.Add = 1;
+            else request.Replace = 1;
         }
-        var request = new ShellResidentManagementRequest
-        {
-            Output = invocation.DiagnosticOutput,
-            Name = parsed.Name,
-            NameLength = nameLength,
-            File = parsed.File,
-            FileLength = fileLength,
-            Alias = parsed.Alias,
-            AliasLength = aliasLength,
-            Remove = remove,
-            Add = add,
-            Replace = replace,
-            Force = force,
-            System = system,
-            Defer = defer,
-            RequireExisting = parsed.Replace & 1u,
-        };
+        request.Output = invocation.DiagnosticOutput;
         var success = platform.TryManageResident(invocation.Cli,
             in request);
         // V40 reports DOS resident-list failures as WARN and keeps IoErr as
@@ -155,8 +143,9 @@ public static class ResidentCommand
         return (int)ShellCommandResult.Ok;
     }
 
+    // Shift the accepted DOS switch values (-1, 0 and 1) to an unsigned range.
     private static bool ValidSwitchResult(uint value) =>
-        value == 0 || value == 1 || value == uint.MaxValue;
+        unchecked(value + 1u) <= 2u;
 
     private static uint FilePartOffset<TPlatform>(ref TPlatform platform,
         APTR text, uint length) where TPlatform : struct, IShellPlatform

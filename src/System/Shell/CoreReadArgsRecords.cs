@@ -24,21 +24,13 @@ internal struct ResidentReadArgsResultRecord
 	internal uint Defer;
 }
 
+#if !COPPEROS_NATIVE_SHELL
 internal static class ResidentReadArgsResultRecordCodec
 {
-	internal static unsafe bool TryRead<TPlatform>(ref TPlatform platform,
+	internal static bool TryRead<TPlatform>(ref TPlatform platform,
 		APTR address, out ResidentReadArgsResultRecord record)
 		where TPlatform : struct, IShellPlatform
 	{
-#if COPPEROS_NATIVE_SHELL
-		if (ShellReadArgsResultCursorCodec.IsMappedRecord(ref platform, address, ResidentReadArgsResultRecord.Size))
-		{
-			record = *(ResidentReadArgsResultRecord*)address.Raw;
-			return true;
-		}
-		record = default;
-		return false;
-#else
 		record = default;
 		if (!ShellReadArgsResultCursorCodec.TryCreate(ref platform, address,
 			ResidentReadArgsResultRecord.Size, out var cursor) ||
@@ -66,9 +58,9 @@ internal static class ResidentReadArgsResultRecordCodec
 			return false;
 		}
 		return true;
-#endif
 	}
 }
+#endif
 
 [StructLayout(LayoutKind.Sequential, Pack = 2)]
 internal struct RunReadArgsResultRecord
