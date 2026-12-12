@@ -170,41 +170,15 @@ public partial struct DosShellNativePlatform : IShellPlatform, IShellScriptPlatf
 	private const uint ScriptErrorCodeCapacity = FaultCommand.MaximumErrorCodes * 4;
 	private const uint ScriptMaximumSteps = 1;
 
-	public byte ReadUInt8(APTR address, int offset = 0)
-	{
-		var dos = CreateDos();
-		return dos.ReadUInt8(address, offset);
-	}
+	// IAmigaGuestMemory primitives have no DOS state. The SDK supplies the
+	// same native loads and stores used by CopperSharpNativeDosPlatform.
+	public byte ReadUInt8(APTR address, int offset = 0) => APTR.ReadUInt8(address, offset);
+	public ushort ReadUInt16(APTR address, int offset = 0) => APTR.ReadUInt16(address, offset);
+	public uint ReadUInt32(APTR address, int offset = 0) => APTR.ReadUInt32(address, offset);
 
-	public ushort ReadUInt16(APTR address, int offset = 0)
-	{
-		var dos = CreateDos();
-		return dos.ReadUInt16(address, offset);
-	}
-
-	public uint ReadUInt32(APTR address, int offset = 0)
-	{
-		var dos = CreateDos();
-		return dos.ReadUInt32(address, offset);
-	}
-
-	public void WriteUInt8(APTR address, int offset, byte value)
-	{
-		var dos = CreateDos();
-		dos.WriteUInt8(address, offset, value);
-	}
-
-	public void WriteUInt16(APTR address, int offset, ushort value)
-	{
-		var dos = CreateDos();
-		dos.WriteUInt16(address, offset, value);
-	}
-
-	public void WriteUInt32(APTR address, int offset, uint value)
-	{
-		var dos = CreateDos();
-		dos.WriteUInt32(address, offset, value);
-	}
+	public void WriteUInt8(APTR address, int offset, byte value) => APTR.WriteUInt8(address, offset, value);
+	public void WriteUInt16(APTR address, int offset, ushort value) => APTR.WriteUInt16(address, offset, value);
+	public void WriteUInt32(APTR address, int offset, uint value) => APTR.WriteUInt32(address, offset, value);
 
 	public void Clear(APTR address, uint byteCount)
 	{
