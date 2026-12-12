@@ -5,6 +5,28 @@ namespace CopperOS.Commands.Tests;
 
 public sealed class ShellRedirectionTests
 {
+    [Theory]
+    [InlineData(">out Echo", " Echo")]
+    [InlineData("Echo\t>out <in\t*>err", "Echo\t \t")]
+    [InlineData("Echo * >out", "Echo * ")]
+    [InlineData("Echo value>literal >out ; >comment", "Echo value>literal  ; >comment")]
+    public void Parser_preserves_existing_separators_in_an_exact_fit_command(string text, string expected)
+    {
+        EchoCommandTests.TestShellPlatform platform = new();
+        var source = platform.Store.PutAt(16, text);
+        var workspace = CreateWorkspace();
+        workspace.CommandCapacity = (uint)expected.Length + 1;
+        var end = (int)(workspace.Command.Raw + workspace.CommandCapacity);
+        platform.Store.Memory[end - 1] = platform.Store.Memory[end] = 0xcc;
+
+        Assert.True(ShellRedirectionParser.Parse(ref platform, source, (uint)text.Length,
+            in workspace, out var spec, out var length));
+        Assert.Equal(expected, platform.Store.ReadText(workspace.Command, length));
+        Assert.Equal("out", platform.Store.ReadText(spec.OutputPath, spec.OutputLength));
+        Assert.Equal((byte)0, platform.Store.Memory[end - 1]);
+        Assert.Equal((byte)0xcc, platform.Store.Memory[end]);
+    }
+
     [Fact]
     public void Parser_extracts_bounded_targets_and_removes_operators()
     {
