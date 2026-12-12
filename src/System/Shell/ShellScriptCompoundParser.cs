@@ -39,7 +39,7 @@ public struct ShellScriptCompoundSplit
 /// </summary>
 public static class ShellScriptCompoundParser
 {
-	public static int SplitFirstOperator<TPlatform>(
+	public static unsafe int SplitFirstOperator<TPlatform>(
 		ref TPlatform platform,
 		in ShellScriptTextSlice source,
 		out ShellScriptCompoundSplit split)
@@ -52,14 +52,14 @@ public static class ShellScriptCompoundParser
 			 !platform.IsMapped(source.Data, source.Length))))
 			return (int)ShellScriptCompoundParseStatus.Unmapped;
 
+		var text = ShellTextBuffer.Bytes(ref platform, source.Data);
 		uint quoted = 0;
 		uint commentStart = source.Length;
 		uint operatorStart = uint.MaxValue;
 		uint operatorEnd = 0;
-		var compoundOperator = ShellScriptCompoundOperator.None;
 		for (uint position = 0; position < source.Length; position++)
 		{
-			var value = Read(ref platform, source.Data, position);
+			var value = text[position];
 			if (value == 0)
 				return (int)ShellScriptCompoundParseStatus.Malformed;
 			if (quoted == 0 && value == (byte)';')
@@ -69,10 +69,8 @@ public static class ShellScriptCompoundParser
 			}
 			if (value == (byte)'*')
 			{
-				if (position + 1 >= source.Length ||
-					Read(ref platform, source.Data, position + 1) == 0)
+				if (++position >= source.Length || text[position] == 0)
 					return (int)ShellScriptCompoundParseStatus.Malformed;
-				position++;
 				continue;
 			}
 			if (value == (byte)'"')
@@ -80,25 +78,23 @@ public static class ShellScriptCompoundParser
 				quoted ^= 1;
 				continue;
 			}
-			if (quoted != 0 || value is not ((byte)'&' or (byte)'|'))
+			// After the first operator, keep checking quotes, escapes and comments.
+			if (quoted != 0 || operatorStart != uint.MaxValue || value is not ((byte)'&' or (byte)'|'))
 				continue;
 
 			var next = position + 1;
-			var doubled = next < source.Length && Read(ref platform, source.Data, next) == value;
+			var doubled = next < source.Length && text[next] == value;
 			if (!doubled && value == (byte)'&')
 				continue;
 
 			var end = doubled ? next + 1 : next;
-			if (operatorStart == uint.MaxValue &&
-				(position == 0 || IsWhitespace(Read(ref platform, source.Data, position - 1))))
+			if (position == 0 || IsWhitespace(text[position - 1]))
 			{
-				var trailing = end == source.Length ? (byte)';' : Read(ref platform, source.Data, end);
+				var trailing = end == source.Length ? (byte)';' : text[end];
 				if (trailing == (byte)';' || IsWhitespace(trailing))
 				{
 					operatorStart = position;
 					operatorEnd = end;
-					compoundOperator = value == (byte)'&' ? ShellScriptCompoundOperator.ConditionalAnd :
-						doubled ? ShellScriptCompoundOperator.OutputConcatenation : ShellScriptCompoundOperator.Pipe;
 				}
 			}
 			// A doubled operator is one token even when it is attached text.
@@ -114,28 +110,29 @@ public static class ShellScriptCompoundParser
 			return (int)ShellScriptCompoundParseStatus.NoOperator;
 		}
 
-		var first = Trim(ref platform, source.Data, 0, operatorStart);
-		var deferred = Trim(ref platform, source.Data, operatorEnd, commentStart);
-		if (first.Length == 0 || deferred.Length == 0)
+		if (!TryTrim(ref platform, source.Data, 0, operatorStart, out split.First) ||
+			!TryTrim(ref platform, source.Data, operatorEnd, commentStart, out split.Deferred))
+		{
+			split = default;
 			return (int)ShellScriptCompoundParseStatus.Malformed;
+		}
 
-		split.First = first;
-		split.Deferred = deferred;
-		split.Operator = compoundOperator;
+		split.Operator = text[operatorStart] == (byte)'&' ? ShellScriptCompoundOperator.ConditionalAnd :
+			operatorEnd - operatorStart == 2 ? ShellScriptCompoundOperator.OutputConcatenation : ShellScriptCompoundOperator.Pipe;
 		return (int)ShellScriptCompoundParseStatus.Operator;
 	}
 
-	private static ShellScriptTextSlice Trim<TPlatform>(ref TPlatform platform,
-		APTR source, uint start, uint end) where TPlatform : struct, IShellPlatform
+	private static unsafe bool TryTrim<TPlatform>(ref TPlatform platform,
+		APTR source, uint start, uint end, out ShellScriptTextSlice slice)
+		where TPlatform : struct, IShellPlatform
 	{
-		while (start < end && IsWhitespace(Read(ref platform, source, start))) start++;
-		while (start < end && IsWhitespace(Read(ref platform, source, end - 1))) end--;
-		return new ShellScriptTextSlice(APTR.FromPointer(source.Raw + start), end - start);
+		var text = ShellTextBuffer.Bytes(ref platform, source);
+		while (start < end && IsWhitespace(text[start])) start++;
+		while (start < end && IsWhitespace(text[end - 1])) end--;
+		slice.Data = APTR.FromPointer(source.Raw + start);
+		slice.Length = end - start;
+		return start < end;
 	}
-
-	private static byte Read<TPlatform>(ref TPlatform platform, APTR source,
-		uint position) where TPlatform : struct, IShellPlatform =>
-		platform.ReadUInt8(source, unchecked((int)position));
 
 	private static bool IsWhitespace(byte value) =>
 		value is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n';

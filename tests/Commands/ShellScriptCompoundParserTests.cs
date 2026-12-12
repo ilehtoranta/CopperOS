@@ -89,14 +89,17 @@ public sealed class ShellScriptCompoundParserTests
 	[InlineData("Echo left &&")]
 	[InlineData("Echo left && ; comment")]
 	[InlineData("Echo left && Echo \"unterminated")]
-	public void Malformed_conditional_and_is_rejected(string text)
+	[InlineData("Echo left ||   ")]
+	[InlineData("Echo left | Echo *")]
+	public void Malformed_compound_line_leaves_both_slices_empty(string text)
 	{
 		EchoCommandTests.TestShellPlatform platform = new();
 		var source = new ShellScriptTextSlice(
-			platform.Store.PutAt(16, text), (uint)text.Length);
+			platform.Store.PutAt(17, text), (uint)text.Length);
 
 		Assert.Equal((int)ShellScriptCompoundParseStatus.Malformed,
 			ShellScriptCompoundParser.SplitFirstOperator(ref platform,
-				in source, out _));
+				in source, out var split));
+		Assert.Equal(default(ShellScriptCompoundSplit), split);
 	}
 }

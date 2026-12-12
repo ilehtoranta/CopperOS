@@ -45,7 +45,7 @@ public static class ShellTextParser
 
     public const uint TokenUsedSyntax = 1;
 
-    public static int NextToken<TPlatform>(
+    public static unsafe int NextToken<TPlatform>(
         ref TPlatform platform,
         ref ShellTextCursor cursor,
         APTR destination,
@@ -71,14 +71,16 @@ public static class ShellTextParser
             (cursor.Source.IsNull || !platform.IsMapped(cursor.Source, cursor.Length)))
             return (int)ShellTextTokenResult.Unmapped;
 
+        var text = ShellTextBuffer.Bytes(ref platform, cursor.Source);
+        var token = ShellTextBuffer.Bytes(ref platform, destination);
         while (cursor.Position < cursor.Length &&
-            IsWhitespace(Read(ref platform, cursor.Source, cursor.Position)))
+            IsWhitespace(text[cursor.Position]))
             cursor.Position++;
 
         if (cursor.Position >= cursor.Length ||
-            Read(ref platform, cursor.Source, cursor.Position) == ';')
+            text[cursor.Position] == ';')
         {
-            platform.WriteUInt8(destination, 0, 0);
+            token[0] = 0;
             return (int)ShellTextTokenResult.End;
         }
 
@@ -88,7 +90,7 @@ public static class ShellTextParser
 
         while (cursor.Position < cursor.Length)
         {
-            byte value = Read(ref platform, cursor.Source, cursor.Position);
+            byte value = text[cursor.Position];
             if (value == 0)
                 return (int)ShellTextTokenResult.Malformed;
 
@@ -116,7 +118,7 @@ public static class ShellTextParser
                 if (cursor.Position >= cursor.Length)
                     return (int)ShellTextTokenResult.Malformed;
 
-                value = Read(ref platform, cursor.Source, cursor.Position++);
+                value = text[cursor.Position++];
                 if (value == 0)
                     return (int)ShellTextTokenResult.Malformed;
 
@@ -129,14 +131,14 @@ public static class ShellTextParser
             if (output >= destinationCapacity - 1)
                 return (int)ShellTextTokenResult.TooLong;
 
-            platform.WriteUInt8(destination, (int)output, value);
+            token[output] = value;
             output++;
         }
 
         if (quoted != 0)
             return (int)ShellTextTokenResult.Malformed;
 
-        platform.WriteUInt8(destination, (int)output, 0);
+        token[output] = 0;
         tokenLength = output;
         tokenFlags = flags;
         return (int)ShellTextTokenResult.Token;
@@ -148,7 +150,7 @@ public static class ShellTextParser
     /// after the preceding argument are discarded, while spaces within the
     /// remainder are preserved.
     /// </summary>
-    public static int ReadFinal<TPlatform>(
+    public static unsafe int ReadFinal<TPlatform>(
         ref TPlatform platform,
         ref ShellTextCursor cursor,
         APTR destination,
@@ -174,14 +176,16 @@ public static class ShellTextParser
             (cursor.Source.IsNull || !platform.IsMapped(cursor.Source, cursor.Length)))
             return (int)ShellTextTokenResult.Unmapped;
 
+        var text = ShellTextBuffer.Bytes(ref platform, cursor.Source);
+        var token = ShellTextBuffer.Bytes(ref platform, destination);
         while (cursor.Position < cursor.Length &&
-            IsWhitespace(Read(ref platform, cursor.Source, cursor.Position)))
+            IsWhitespace(text[cursor.Position]))
             cursor.Position++;
 
         if (cursor.Position >= cursor.Length ||
-            Read(ref platform, cursor.Source, cursor.Position) == ';')
+            text[cursor.Position] == ';')
         {
-            platform.WriteUInt8(destination, 0, 0);
+            token[0] = 0;
             return (int)ShellTextTokenResult.End;
         }
 
@@ -190,7 +194,7 @@ public static class ShellTextParser
         uint quoted = 0;
         while (cursor.Position < cursor.Length)
         {
-            byte value = Read(ref platform, cursor.Source, cursor.Position);
+            byte value = text[cursor.Position];
             if (value == 0)
                 return (int)ShellTextTokenResult.Malformed;
             if (quoted == 0 && value == ';')
@@ -208,7 +212,7 @@ public static class ShellTextParser
                 flags |= TokenUsedSyntax;
                 if (cursor.Position >= cursor.Length)
                     return (int)ShellTextTokenResult.Malformed;
-                value = Read(ref platform, cursor.Source, cursor.Position++);
+                value = text[cursor.Position++];
                 if (value == 0)
                     return (int)ShellTextTokenResult.Malformed;
                 if (value is (byte)'e' or (byte)'E') value = 0x1B;
@@ -219,13 +223,13 @@ public static class ShellTextParser
 
             if (output >= destinationCapacity - 1)
                 return (int)ShellTextTokenResult.TooLong;
-            platform.WriteUInt8(destination, (int)output, value);
+            token[output] = value;
             output++;
         }
 
         if (quoted != 0)
             return (int)ShellTextTokenResult.Malformed;
-        platform.WriteUInt8(destination, (int)output, 0);
+        token[output] = 0;
         valueLength = output;
         valueFlags = flags;
         return (int)ShellTextTokenResult.Token;
@@ -301,13 +305,6 @@ public static class ShellTextParser
         if (expectedValue is >= (uint)'A' and <= (uint)'Z') expectedValue += 32;
         return actual == expectedValue;
     }
-
-    private static byte Read<TPlatform>(
-        ref TPlatform platform,
-        APTR source,
-        uint position)
-        where TPlatform : struct, IAmigaGuestMemory =>
-        platform.ReadUInt8(source, (int)position);
 
     private static bool IsWhitespace(byte value) =>
         value is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n';

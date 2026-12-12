@@ -255,8 +255,8 @@ public static class ShellRedirectionParser
             !ValidBuffer(ref platform, in workspace._error, source, sourceEnd, true))
             return false;
 
-        var text = Bytes(ref platform, source);
-        var command = Bytes(ref platform, workspace._command.Address);
+        var text = ShellTextBuffer.Bytes(ref platform, source);
+        var command = ShellTextBuffer.Bytes(ref platform, workspace._command.Address);
         var capacity = workspace._command.Capacity;
         var parsed = default(ShellRedirectionSpec);
         var quote = false;
@@ -415,8 +415,8 @@ public static class ShellRedirectionParser
         // Optional path buffers can be absent, even in a valid workspace.
         if (destination.IsNull)
             return false;
-        var text = Bytes(ref platform, source);
-        var path = Bytes(ref platform, destination);
+        var text = ShellTextBuffer.Bytes(ref platform, source);
+        var path = ShellTextBuffer.Bytes(ref platform, destination);
         var cursor = position;
         var written = 0u;
         var limit = destinationCapacity - 1;
@@ -454,34 +454,6 @@ public static class ShellRedirectionParser
         pathLength = written;
         return true;
     }
-
-#if COPPEROS_NATIVE_SHELL
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static unsafe byte* Bytes<TPlatform>(ref TPlatform platform, APTR address)
-        where TPlatform : struct, IAmigaGuestMemory => (byte*)address.Raw;
-#else
-    // Host fixtures address the same byte strings through the guest memory boundary.
-    private static GuestBytes<TPlatform> Bytes<TPlatform>(ref TPlatform platform, APTR address)
-        where TPlatform : struct, IAmigaGuestMemory => new(ref platform, address);
-
-    private readonly ref struct GuestBytes<TPlatform> where TPlatform : struct, IAmigaGuestMemory
-    {
-        private readonly ref TPlatform _platform;
-        private readonly APTR _address;
-
-        internal GuestBytes(ref TPlatform platform, APTR address)
-        {
-            _platform = ref platform;
-            _address = address;
-        }
-
-        public byte this[uint index]
-        {
-            get => _platform.ReadUInt8(_address, (int)index);
-            set => _platform.WriteUInt8(_address, (int)index, value);
-        }
-    }
-#endif
 
     private static bool ValidSource<TPlatform>(
         ref TPlatform platform,

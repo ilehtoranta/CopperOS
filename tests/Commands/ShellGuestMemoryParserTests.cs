@@ -1011,6 +1011,39 @@ public sealed class ShellGuestMemoryParserTests
         Assert.Equal(corrupt, memory.Bytes.AsSpan((int)frame.Raw, corrupt.Length).ToArray());
     }
 
+    [Theory]
+    [InlineData(false, " a*tb c", 4, ShellTextTokenResult.Token, 6, "a\tb", 1)]
+    [InlineData(true, " a*tb c", 6, ShellTextTokenResult.Token, 7, "a\tb c", 1)]
+    [InlineData(true, " a b;tail", 4, ShellTextTokenResult.Token, 4, "a b", 0)]
+    [InlineData(false, " ;tail", 1, ShellTextTokenResult.End, 1, "", 0)]
+    [InlineData(false, " a*tb", 3, ShellTextTokenResult.TooLong, 5, "", 0)]
+    [InlineData(true, " a*", 4, ShellTextTokenResult.Malformed, 3, "", 0)]
+    [InlineData(false, "\"a", 4, ShellTextTokenResult.Malformed, 2, "", 0)]
+    public void Odd_address_tokens_preserve_cursor_and_output_bounds(bool final,
+        string line, uint capacity, ShellTextTokenResult expected, uint position,
+        string decoded, uint expectedFlags)
+    {
+        var memory = new Memory(128);
+        Encoding.ASCII.GetBytes(line).CopyTo(memory.Bytes, 17);
+        var cursor = new ShellTextCursor(new APTR(17), (uint)line.Length);
+        var destination = new APTR(65);
+        Array.Fill(memory.Bytes, (byte)0xA5, 64, (int)capacity + 2);
+
+        uint length, flags;
+        var result = final
+            ? ShellTextParser.ReadFinal(ref memory, ref cursor, destination, capacity, out length, out flags)
+            : ShellTextParser.NextToken(ref memory, ref cursor, destination, capacity, out length, out flags);
+
+        Assert.Equal(expected, (ShellTextTokenResult)result);
+        Assert.Equal(position, cursor.Position);
+        Assert.Equal(expectedFlags, flags);
+        Assert.Equal((uint)decoded.Length, length);
+        if (expected is ShellTextTokenResult.Token or ShellTextTokenResult.End)
+            Assert.Equal(decoded + "\0", Encoding.ASCII.GetString(memory.Bytes, 65, (int)length + 1));
+        Assert.Equal(0xA5, memory.Bytes[64]);
+        Assert.Equal(0xA5, memory.Bytes[65 + capacity]);
+    }
+
     [Fact]
     public void Parsers_accept_memory_only_platform_and_preserve_quoted_text()
     {
