@@ -19,18 +19,39 @@ public static partial class AsyncLibrary
     private static int Line(uint dos, uint file, uint data, int length, bool discardTail)
     {
         if (data == 0 || length < 2) return Fail(dos, DOS.Error.BadNumber);
+        if (file == 0 || B(file, F.ReadMode) == 0)
+        { Set(data, 0, 0); return Fail(dos, DOS.Error.InvalidLock); }
         var used = 0;
+        // Walk each resident buffer once. Publish the cursor only at a
+        // buffer boundary or when returning the line to the caller.
         while (discardTail || used < length-1)
         {
-            var c = ReadByte(dos, file);
-            if (c < 0)
+            var left = (int)R(file, F.BytesLeft);
+            if (left == 0)
             {
-                if (Files.IoErr(dos) != 0) { Set(data, used, 0); return -1; }
+                left = Refill(dos, file);
+                if (left < 0) { Set(data, used, 0); return -1; }
+                if (left == 0) break;
+            }
+            var source = R(file, F.Offset);
+            var room = length-1-used;
+            var limit = !discardTail && left > room ? room : left;
+            var count = 0;
+            var newline = false;
+            while (count < limit)
+            {
+                if (B(source, count++) == 10) { newline = true; break; }
+            }
+            var copy = count > room ? room : count;
+            if (copy > 0) Exec.CopyMem(APTR.FromPointer(source), APTR.FromPointer(data+(uint)used), (uint)copy);
+            used += copy;
+            W(file, F.Offset, source+(uint)count);
+            W(file, F.BytesLeft, (uint)(left-count));
+            if (newline)
+            {
+                if (count > room) Set(data, used-1, 10);
                 break;
             }
-            if (used < length-1) Set(data, used++, (byte)c);
-            else if (c == 10) Set(data, used-1, 10);
-            if (c == 10) break;
         }
         Set(data, used, 0);
         return used;

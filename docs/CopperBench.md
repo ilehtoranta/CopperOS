@@ -51,8 +51,10 @@ and release the button.
   Output goes to NIL. Use the CLI for interactive commands.
 * **Window** includes Open Parent, Close, Update, Show, View By, Clean Up,
   Snapshot, New Drawer and Select Contents. The default is All Files in icon
-  view. Name, Date, Size and Type views sort across pages by rescanning the
-  directory. Only Icons requires an existing sidecar.
+  view. Name, Date, Size and Type views sort across pages. Small multi-page
+  lists reuse the names and sort keys from the first scan. Choose Update
+  after another application changes the drawer. Only Icons requires an
+  existing sidecar.
 * **Icons** offers Open, Snapshot, Unsnapshot, Leave Out, Put Away, Rename,
   Information, Copy and Delete. Tab switches fields, Backspace edits the end,
   Return saves and Escape cancels. Information accepts a numeric DOS protection
@@ -94,9 +96,11 @@ the selection that started the transfer. Rename numbers files before the
 extension, as in `Picture.1.iff`, reserving room for any icon suffix.
 Drawer conflicts offer Merge, an editable Rename and Cancel. The bottom line shows the
 current transfer and its progress. Next Transfer cycles through pending
-operations. Cancel Transfer stops the displayed selection.
-Completed files remain in place. Quit offers Wait,
-Cancel Transfers and Quit, or Stay.
+operations. Cancel Transfer stops the displayed selection. The Workbench
+menu remains available when a transfer prompt has focus. Wait lets all
+jobs finish before returning to the CLI. Cancel Transfers and Quit keeps
+finished files and exits after cleanup. Stay returns to the desktop and
+restores any unanswered transfer prompt.
 
 ## Implementation and limits
 
@@ -105,6 +109,13 @@ The ROM desktop lives in CopperStart under
 A DOS process owns the windows, icon cache, application reply ports and
 transfer queue. Each transfer has a separate DOS process, locks, stream
 buffers and reply ports. Completion releases the worker's library reference.
+Each multi-page text view can retain up to 1 KiB of filtered names, types,
+sizes and dates. The desktop discards incomplete lists and rescans from
+the previous page boundary when a list does not fit. Update, view and
+filter changes invalidate the list. Closing the window, changing media or
+memory pressure releases it. Switching pages claims cached artwork for
+the incoming page before retiring the visible icons.
+
 Queued work waits for sufficient total and contiguous memory. Active jobs
 reserve source and destination trees. Workers check DOS volume identities
 and the original file key before processing queued work or retrying the
