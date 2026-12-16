@@ -9,7 +9,7 @@ public static partial class AsyncLibrary
 {
     // Private data follows the published 154-byte prefix. Each stream has at
     // most one outstanding packet. Its second buffer belongs to the caller.
-    private const int Reply = 156, PendingBytes = 160, Error = 164, HookMessage = 168;
+    private const int BufferedReply = 154, Reply = 156, PendingBytes = 160, Error = 164, HookMessage = 168;
     private const int Scratch = 176, Allocation = 180, Quad = 184, Header = 200;
 
     private static int Fail(uint dos, DOS.Error error)
@@ -79,6 +79,13 @@ public static partial class AsyncLibrary
 
     private static int Drain(uint dos, uint file)
     {
+        // Peek may have collected the second buffer without consuming it.
+        // Its port message is gone, so return the cached count exactly once.
+        if (B(file, BufferedReply) != 0)
+        {
+            Set(file, BufferedReply, 0);
+            return (int)R(file, F.LastResult1);
+        }
         if (B(file, F.PacketPending) == 0) return R(file, Error) == 0 ? 0 : Fail(dos, (DOS.Error)R(file, Error));
         var port = APTR.FromPointer(R(file, Reply));
         if (port.IsNotNull)
@@ -245,8 +252,15 @@ public static partial class AsyncLibrary
         var extra = Drain(dos, file);
         if (extra < 0) return -1;
         var unread = (int)R(file, F.BytesLeft) + extra;
+        if (unread != 0 && SeekPhysical(dos, file, -unread, 0) == -1)
+        {
+            // A non-seekable handler still owns the same physical position.
+            // Keep both buffers readable after the failed rewind.
+            if (extra > 0) Set(file, BufferedReply, 1);
+            return -1;
+        }
         W(file, F.BytesLeft, 0);
-        return unread == 0 ? 0 : SeekPhysical(dos, file, -unread, 0);
+        return 0;
     }
 
     private static int Seek(uint dos, uint file, int position, int mode)

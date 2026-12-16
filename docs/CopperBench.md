@@ -69,9 +69,15 @@ icon sends the dragged name first and the other selected names after it.
 Drag in a drawer to place an icon. Snapshot writes the position to the
 existing .info file. Window Snapshot stores geometry and page offset when
 DrawerData is present. Extended DrawerData can also store the view and
-visibility mode. A failed icon batch lists read and replacement errors together.
-Leave Out adds a volume-relative line to .backdrop.
-A write failure leaves the shortcut available for the current session.
+visibility mode. When some icons fail to save, use Previous and Next in
+the error window, or the arrow keys, to see names and reasons across pages.
+Missing .info files are skipped. A low-memory warning identifies an
+incomplete error list.
+
+Leave Out adds every selected item, including those on other pages, to
+the volume's .backdrop file in one update. Repeating the command keeps
+one entry per path. A write failure leaves new shortcuts available for the
+current session.
 Put Away removes the shortcut without deleting the original object.
 A failed disk update keeps the existing shortcut.
 

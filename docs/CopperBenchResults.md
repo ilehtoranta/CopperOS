@@ -6,18 +6,18 @@ zero Slow RAM and zero Fast RAM in the lightweight emulator.
 
 ## Build
 
-The build used isolated copies of CopperOS `99d0119b` and CopperStart
-`7aa1b1d7` with the changes under review, CopperSharp68k `3e7e2649`,
+The build used isolated copies of CopperOS `c885df54` and CopperStart
+`8699f7e6` with the changes under review, CopperSharp68k `3e7e2649`,
 CopperFS `92189040` and CopperScreen `9b0d8ab1`. The two banks were built
 together using the CopperBench profile with Classic OFS/FFS.
 
 | Image | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Reset ROM | 524,288 | `3c394861363ebea95569c92b132788adb67322ddf0904a8e0cb4d3d734461907` |
-| Desktop ROM | 524,288 | `2c7f674e3a856bf52d1afedce77e1abd6ecce2376f93b10686be509f0353eefe` |
-| CopperBench.adf | 901,120 | `ef4ceb1763a31a6d55d031b89f25e4e12b463b0183d5506d73fe57c6478e585d` |
+| Desktop ROM | 524,288 | `0775ee03baaf1c559ab3a04da700d0a225b87d37a366761c9cd5e8869e431492` |
+| CopperBench.adf | 901,120 | `bef238ceadbba9d35f02e079ec3541aeb8a057037044442802c3743a3a865eca` |
 
-The compiler maps report 513,630 bytes for the reset image and 369,720
+The compiler maps report 513,630 bytes for the reset image and 371,096
 bytes for the desktop before graphics linking. The linker added 77,178
 bytes of graphics at $E6B000 and installed the desktop entry stub at
 $E7F000. Both bank hashes match the manifest.
@@ -25,9 +25,9 @@ $E7F000. Both bank hashes match the manifest.
 The original boot checksum passed. The filesystem verifier checked a
 private copy with a normalized boot block. All four files matched the
 inputs by hash. The minimal disk contains LoadWB (292 bytes), CopperInfo
-(2,716 bytes), asyncio.library (6,484 bytes) and Startup-Sequence (16 bytes).
-The optional Shell test installed CopperShell (160,684 bytes) in L: on a
-separate test disk.
+(2,716 bytes), asyncio.library (6,712 bytes) and Startup-Sequence (16 bytes).
+The optional Shell test used CopperShell (160,684 bytes) in L: on a
+separate test disk, taken from the verified main build at these revisions.
 
 ## Memory and timing
 
@@ -35,39 +35,40 @@ separate test disk.
 | --- | ---: | ---: |
 | Packaged floppy after EndCLI | 283,448 | 225,256 |
 | Two open drawers after icon edits | 275,968 | 225,256 |
-| One active copy | 235,856 | 193,920 |
-| Two file workers | 219,680 | 182,248 |
-| After both jobs and refresh | 252,560 | 184,496 |
-| Windowed application followed by nested and independent copies | 208,848 | 171,920 |
+| One active copy | 233,112 | 193,688 |
+| Two file workers | 221,920 | 184,176 |
+| After both jobs and refresh | 252,328 | 184,176 |
+| Windowed application followed by nested and independent copies | 210,088 | 172,968 |
 
 These are separate readings of the desktop's periodic memory counter.
 The first disk library load starts a resident loader. Repeated idle
 measurements would be needed to assess long-term memory use.
 Quit reached the ROM CLI in 114 frames. Restart from that CLI took 347
-frames. The combined workload left a 171,920-byte contiguous block,
-2,088 bytes less than in the previous run. The idle reading increased by
-48 bytes. The two-worker reading varies with the stage of each transfer.
+frames. The combined workload left a 172,968-byte contiguous block,
+1,048 bytes more than in the previous run. Idle memory was unchanged.
+With one worker, the sample showed 2,744 fewer free bytes and a 232-byte
+smaller contiguous block. These readings depend on the stage of each copy.
 
 | Emulator observation | Previous main, frames | Review build, frames |
 | --- | ---: | ---: |
-| Next / previous page in basic Name view | 59 / 45 | 60 / 46 |
-| Recursive drawer copy | 4,627 | 4,459 |
-| First write in the nested copy | 1,952 | 1,666 |
-| Queue independent job during nested copy | 1,147 | 814 |
-| Wait for both workers to write after queueing | 1,667 | 1,574 |
-| Complete cancellation after the menu action | 4,318 | 1,831 |
+| Next / previous page in basic Name view | 60 / 46 | 60 / 46 |
+| Recursive drawer copy | 4,459 | 4,418 |
+| First write in the nested copy | 1,666 | 1,551 |
+| Queue independent job during nested copy | 814 | 745 |
+| Wait for both workers to write after queueing | 1,574 | 1,496 |
+| Complete cancellation after the menu action | 1,831 | 1,612 |
 
-These are single observations from emulated floppy runs. The combined test
-now drops two files before starting the copies. Scheduling and disk position
-can change individual results. Cancellation still waits for outstanding I/O
-and cleanup.
+These are single observations from emulated floppy runs. Scheduling and disk
+position can change individual results. Cancellation still waits for
+outstanding I/O and cleanup.
 
 ## Test coverage
 
-The paired-ROM suite ran 13 desktop cases and one compiled AsyncIO guest.
+The paired-ROM suite ran 16 desktop cases and one compiled AsyncIO guest.
 The Execute case also ran a second time with the optional CopperShell.
 There were 25 separate SDK binding cases and 11 host layout and registration
-cases. The package includes the individual test reports.
+cases. All 54 executions across 53 distinct cases passed. The package
+includes the individual test reports.
 
 - The packaged floppy reached EndCLI and kept RAM Disk visible across
   ejection and replacement of DF0.
@@ -91,31 +92,36 @@ cases. The package includes the individual test reports.
   the resulting FFS image and compared them with the expected pattern.
 - The AsyncIO guest exercised all 15 calls, buffered I/O, append, packet
   hook cancellation, borrowed handles, wide seeks within Classic limits,
-  rejection of an out-of-range seek and RAM disk operations. The old ROM
-  failed the filename check at stage 20. The revised test also checks DOS
-  comments, protection, dates, a protected deletion, a 16 KiB append and
-  backward seeks. It repeats a small peek and peeks across a buffer boundary.
+  rejection of an out-of-range seek and RAM disk operations. It checked
+  repeated 600-byte peeks spanning the 512-byte buffers, a 700-byte peek on
+  a borrowed handle, and the original DOS cursor after closing the stream.
+- Snapshot reported 11 unreadable icons by name over two pages, preserved
+  the malformed data and successfully cleared the valid icon's coordinates.
+  Leave Out saved all 13 paths, with no duplicates after a second invocation.
+  Both tests failed on the previous build.
+- The cross-volume test dragged Tools from the boot floppy to RAM Disk,
+  merged a second copy, and applied Rename to all file conflicts. It checked
+  the source drawer and the four resulting entries, including the sidecar
+  on Item02.1 and the preserved extension on Text.1.doc.
 
 ## Review changes
 
-- The RAM handler now returns packet names and comments as counted strings
-  for DOS conversion. Append allocates additional 512-byte blocks in advance
-  and caches a cursor per open handle, avoiding a copy of the old file on
-  every growth.
-- Small AsyncIO peeks use buffered data directly. Reads that span buffers
-  still use a rewind. A failed seek preserves the DOS error across read-ahead.
-- Duplicate-in-place shares one directory lock and path. Nested transfers
-  reuse the parent path. Workers check source identity on the lock they use
-  and give cancellation cleanup priority.
-- Drawer refresh invalidates that drawer's cached artwork. A copy to a
-  different drawer leaves the source view intact. Sorted scans move indices
-  in existing page storage and reorder the retained rows once per scan.
-  This reduced record copying without speeding up the small floppy fixture.
-  The first Name page traversal took 438 frames forward and 424 back,
-  compared with 437 and 423. The review fixture also has a drawer icon.
-- AppWindow, AppIcon and Tools use the same selected-name message builder.
-  The two-file guest check covers AppWindow. The other registration tests
-  exercise activation and removal.
+- Snapshot keeps an owned copy of each failure name and reason until the
+  user closes the summary. If memory runs out it flags the incomplete list.
+  Missing sidecars do not create errors or new icons.
+- Leave Out resolves the directory once and updates .backdrop once for the
+  group. Unrelated records and original line endings are preserved.
+- Reopening or refreshing an icon view skips straight to the requested
+  page during enumeration. It loads artwork only for that page. If the
+  page disappeared it rescans for the last available page.
+- A transfer worker shares one icon path across the directory walk.
+  The root frame grows by six bytes to fit the suffix. Each additional
+  level shrinks from 2,012 to 1,372 bytes. A plain copy to an unoccupied
+  name probes one staging name instead of four. Renaming a conflict reuses
+  the captured directory path.
+- AsyncIO peeks that fit within the current buffer and the next completed
+  read no longer rewind. Larger requests can still need a seekable handler.
+  Failed attempts to rewind read-ahead retain the unread buffer contents.
 
 ## Reproducing the checks
 

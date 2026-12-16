@@ -135,8 +135,8 @@ public static partial class AsyncLibrary
         [M68kRegister(M68kRegister.D0)] int length)
     {
         var dos = R(lib, Dos);
-        // A peek that fits the current buffer must not drain read-ahead or
-        // require a seekable handler. Larger peeks use the general rewind path.
+        // A peek spanning the two resident buffers need not seek. Collect
+        // read-ahead once, preserving the result for the next refill.
         if (file != 0 && data != 0 && length > 0 && B(file, F.ReadMode) != 0)
         {
             if (R(file, F.BytesLeft) == 0)
@@ -144,9 +144,21 @@ public static partial class AsyncLibrary
                 var ready = Refill(dos, file);
                 if (ready <= 0) return ready;
             }
-            if ((uint)length <= R(file, F.BytesLeft))
+            var left = R(file, F.BytesLeft);
+            if ((uint)length <= left)
             {
                 Exec.CopyMem(APTR.FromPointer(R(file, F.Offset)), APTR.FromPointer(data), (uint)length);
+                return length;
+            }
+            var extra = Drain(dos, file);
+            if (extra < 0) return -1;
+            if (extra > 0) Set(file, BufferedReply, 1);
+            if (extra == 0 || (uint)length <= left + (uint)extra)
+            {
+                Exec.CopyMem(APTR.FromPointer(R(file, F.Offset)), APTR.FromPointer(data), left);
+                if (extra == 0) { Files.SetIoErr(dos, 0); return (int)left; }
+                var next = Buffer(file, R(file, F.CurrentBuffer));
+                Exec.CopyMem(APTR.FromPointer(next), APTR.FromPointer(data+left), (uint)length-left);
                 return length;
             }
         }
@@ -178,7 +190,11 @@ public static partial class AsyncLibrary
             var extra = Drain(dos, file);
             if (extra < 0) return -1;
             var unread = (int)R(file, F.BytesLeft) + extra;
-            if (unread != 0 && WidePhysical(dos, file, -1, -unread, 0) == -1) return -1;
+            if (unread != 0 && WidePhysical(dos, file, -1, -unread, 0) == -1)
+            {
+                if (extra > 0) Set(file, BufferedReply, 1);
+                return -1;
+            }
             W(file, F.BytesLeft, 0);
         }
         else if (Flush(dos, file) < 0) return -1;
