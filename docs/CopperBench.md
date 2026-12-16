@@ -38,7 +38,9 @@ to return to the ROM CLI. Type `loadwb` to start the desktop again.
 Double-click a volume to browse it. A drawer opens in a separate window.
 Opening a directory already on screen brings its window forward. Use the
 left and right arrows or the footer controls for pages. Backspace opens
-the parent. Escape closes a drawer.
+the parent. Escape closes a drawer. Drag a drawer by its title bar or
+resize it from the lower-right corner. Release the mouse button to apply
+the change. The minimum size is 520 by 208 pixels.
 
 Hold the right mouse button to open the menu bar. Move to a command
 and release the button.
@@ -61,7 +63,10 @@ and release the button.
   tools and First tools to switch pages.
 
 Use Shift to extend a selection or drag a box around icons. Select Contents
-includes matching items on other pages. Drag in a drawer to place an icon. Snapshot writes the position to the
+includes matching items on other pages. Changing Show clears the selection
+and keeps manual positions. Dropping a group on an application window or
+icon sends the dragged name first and the other selected names after it.
+Drag in a drawer to place an icon. Snapshot writes the position to the
 existing .info file. Window Snapshot stores geometry and page offset when
 DrawerData is present. Extended DrawerData can also store the view and
 visibility mode. A failed icon batch lists read and replacement errors together.
@@ -112,6 +117,10 @@ D0/D1 for the signed offset and return value, and D2 for the origin.
 It uses the 64-bit seek packet where available. Handles borrowed from DOS
 retain their DOS cursor and use the DOS stream calls. The Classic volume
 format limits the file sizes available to the tests.
+
+RAM Disk supports DOS comments, protection flags and file dates. It grows
+files in 512-byte blocks, so a large append needs space for the new blocks
+and their links. RAM Disk contents disappear on reset.
 
 The interactive test suite uses real compiled 68000 code on the lightweight
 A500 emulator. It does not establish hardware or full MorphOS equivalence.

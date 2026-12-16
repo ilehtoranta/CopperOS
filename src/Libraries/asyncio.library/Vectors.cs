@@ -135,6 +135,21 @@ public static partial class AsyncLibrary
         [M68kRegister(M68kRegister.D0)] int length)
     {
         var dos = R(lib, Dos);
+        // A peek that fits the current buffer must not drain read-ahead or
+        // require a seekable handler. Larger peeks use the general rewind path.
+        if (file != 0 && data != 0 && length > 0 && B(file, F.ReadMode) != 0)
+        {
+            if (R(file, F.BytesLeft) == 0)
+            {
+                var ready = Refill(dos, file);
+                if (ready <= 0) return ready;
+            }
+            if ((uint)length <= R(file, F.BytesLeft))
+            {
+                Exec.CopyMem(APTR.FromPointer(R(file, F.Offset)), APTR.FromPointer(data), (uint)length);
+                return length;
+            }
+        }
         var actual = ReadData(dos, file, data, length, 0);
         if (actual > 0 && Seek(dos, file, -actual, 0) < 0) return -1;
         return actual;
@@ -168,7 +183,12 @@ public static partial class AsyncLibrary
         }
         else if (Flush(dos, file) < 0) return -1;
         var previous = WidePhysical(dos, file, high, position, mode);
-        if (read) Submit(dos, file, Buffer(file, R(file, F.CurrentBuffer)), R(file, F.BufferSize));
+        if (read)
+        {
+            var error = previous == -1 ? Files.IoErr(dos) : 0;
+            Submit(dos, file, Buffer(file, R(file, F.CurrentBuffer)), R(file, F.BufferSize));
+            if (previous == -1) Files.SetIoErr(dos, error);
+        }
         return previous;
     }
 }

@@ -93,7 +93,7 @@ public static partial class AsyncLibrary
         if (result < 0 || result > R(file, PendingBytes) || B(file, F.ReadMode) == 0 && result != R(file, PendingBytes))
         {
             var error = R(packet, DosLayout.DosPacket.Result2);
-            if (error == 0) error = (uint)DOS.Error.DiskFull;
+            if (error == 0) error = (uint)(B(file, F.ReadMode) == 0 ? DOS.Error.DiskFull : DOS.Error.InvalidLock);
             W(file, Error, error);
             return Fail(dos, (DOS.Error)error);
         }
@@ -256,7 +256,12 @@ public static partial class AsyncLibrary
         var read = B(file, F.ReadMode) != 0;
         if ((read ? Reconcile(dos, file) : Flush(dos, file)) < 0) return -1;
         var previous = SeekPhysical(dos, file, position, mode);
-        if (read) Submit(dos, file, Buffer(file, R(file, F.CurrentBuffer)), R(file, F.BufferSize));
+        if (read)
+        {
+            var error = previous == -1 ? Files.IoErr(dos) : 0;
+            Submit(dos, file, Buffer(file, R(file, F.CurrentBuffer)), R(file, F.BufferSize));
+            if (previous == -1) Files.SetIoErr(dos, error);
+        }
         return previous;
     }
 
@@ -266,7 +271,11 @@ public static partial class AsyncLibrary
         var owned = B(file, F.CloseFileHandle) != 0;
         var result = B(file, F.ReadMode) == 0 ? Flush(dos, file) : owned ? Drain(dos, file) : Reconcile(dos, file);
         var error = result < 0 ? Files.IoErr(dos) : 0;
-        if (owned && Files.Close(dos, R(file, F.File)) == 0 && error == 0) error = Files.IoErr(dos);
+        if (owned && Files.Close(dos, R(file, F.File)) == 0 && error == 0)
+        {
+            error = Files.IoErr(dos);
+            if (error == 0) error = (uint)DOS.Error.InvalidLock;
+        }
         if (R(file, Reply) != 0) Exec.DeleteMsgPort(APTR.FromPointer(R(file, Reply)));
         Exec.FreeMem(file, R(file, Allocation));
         return error == 0 ? 0 : Fail(dos, (DOS.Error)error);
