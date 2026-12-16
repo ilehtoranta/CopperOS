@@ -205,7 +205,13 @@ public static partial class AsyncLibrary
     private static long WidePhysical(uint dos, uint file, int high, int low, int mode)
     {
         if (R(file, F.Handler) == 0)
+        {
+            // Keep the owner's DOS cache and cursor synchronized. Older DOS
+            // bases lack the extended vectors and can only accept LONGs.
+            if (APTR.ReadUInt16(APTR.FromPointer(dos), 16) >= 1066)
+                return Files.Seek64(dos, R(file, F.File), high, low, mode);
             return high == low >> 31 ? SeekPhysical(dos, file, low, mode) : Fail(dos, DOS.Error.SeekError);
+        }
         // ACTION_SEEK64 uses pointers to two big-endian quads. Handlers
         // predating the extension may still accept a classic seek.
         var message = file + F.Packet;
@@ -223,7 +229,10 @@ public static partial class AsyncLibrary
         Files.SendPkt(dos, packet, R(file, F.Handler), port.Raw);
         Exec.WaitPort(port); Exec.GetMsg(port);
         if (R(packet, DosLayout.DosPacket.Result1) != 0)
+        {
+            Files.SetIoErr(dos, 0);
             return ((long)R(file, Quad+8) << 32) | R(file, Quad+12);
+        }
         var error = R(packet, DosLayout.DosPacket.Result2);
         if (error == (uint)DOS.Error.ActionNotKnown && high == low >> 31)
             return SeekPhysical(dos, file, low, mode);

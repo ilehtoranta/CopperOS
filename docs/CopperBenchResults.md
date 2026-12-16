@@ -1,109 +1,93 @@
-# CopperBench 68000 development build
+# CopperBench verification on 16 December 2026
 
-The target is a PAL OCS machine with one 68000, 524,288 bytes of Chip RAM,
-no Slow or Fast RAM and two 524,288-byte ROM banks. Measurements come from
-the CopperScreen lightweight A500 emulator. Use [the boot guide](CopperBench.md)
-for the ROM addresses and desktop controls.
+The [boot guide](CopperBench.md) describes the build and controls.
+The target was a PAL OCS A500 with a 68000, 524,288 bytes of Chip RAM,
+zero Slow RAM and zero Fast RAM in the lightweight emulator.
 
-## Memory
+## Build
 
-| Emulated workload | Free Chip RAM, bytes | Largest free block, bytes |
+The build used isolated copies of CopperOS `7a6be6c7` and CopperStart
+`b2269053` with the changes under review, CopperSharp68k `3e7e2649`,
+CopperFS `92189040` and CopperScreen `9b0d8ab1`. The two banks were built
+together using the CopperBench profile with Classic OFS/FFS.
+
+| Image | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Reset ROM | 524,288 | `c039e56716c29b824e425b8d8b35204db63e9a2fb384f60597b739cba7c79458` |
+| Desktop ROM | 524,288 | `d46bdb1e3e19fb1df825bc435339a6fae889b6da1845fddf5a6db94655631782` |
+| CopperBench.adf | 901,120 | `b476acfec19e67c973bfabecb7a9416343de559651cde69b1c0378fb20ae1944` |
+
+The compiler maps report 512,920 bytes for the reset image and 368,148
+bytes for the desktop before graphics linking. The linker added 77,178
+bytes of graphics at $E6B000 and installed the desktop entry stub at
+$E7F000. Both bank hashes match the manifest.
+
+The original boot checksum passed. The filesystem verifier checked a
+private copy with a normalized boot block. All four files matched the
+inputs by hash. The minimal disk contains LoadWB (292 bytes), CopperInfo
+(2,680 bytes), asyncio.library (6,276 bytes) and Startup-Sequence (16 bytes).
+The optional Shell test installed CopperShell (160,684 bytes) in L: on a
+separate test disk.
+
+## Memory and timing
+
+| Workload | Free Chip RAM, bytes | Largest free block, bytes |
 | --- | ---: | ---: |
-| Packaged floppy, idle after EndCLI | 289,328 | 231,208 |
-| Parent and child open, after icon edits | 281,928 | 231,208 |
-| One active copy | 239,912 | 204,064 |
-| Two concurrent copies | 226,704 | 190,168 |
-| After both jobs and listing refresh | 258,792 | 214,576 |
+| Packaged floppy after EndCLI | 283,400 | 225,208 |
+| Two open drawers after icon edits | 275,920 | 225,208 |
+| One active copy | 235,728 | 194,080 |
+| Two file workers | 223,360 | 179,680 |
+| After both jobs and refresh | 252,720 | 179,680 |
+| Windowed application followed by nested and independent copies | 211,144 | 174,008 |
 
-The desktop periodically samples Exec memory. These are point readings.
-Other workloads can yield different values. The idle reading
-in the earlier drawer prototype was 289,392 bytes. Separate synthetic
-floppies exercise the interaction tests. The packaged floppy contains only
-the two disk programs and Startup-Sequence.
-
-The first open of asyncio.library changed free memory from 262,696 to
-239,024 bytes, a cost of 23,672 bytes including the resident DOS
-loader and any other activity during the call. With the previous 64 KiB
-loader stack the observed cost was 72,824 bytes. CopperBench uses 16 KiB
-for this worker, recovering 49,152 bytes. Other profiles retain their previous stack size.
-
-Opening the first 1,024-byte test stream changed free memory from
-237,624 to 235,936 bytes. The stream itself requests a 200-byte
-header and two 512-byte buffers. This excludes the DOS file handle and
-reply port. Desktop copies request two 1,024-byte buffers per stream and
-open a source and destination stream. The loader remains available after
-the last transfer.
-
-## ROM and disk
-
-| Component | Bytes |
-| --- | ---: |
-| Reset ROM | 524,288 |
-| Desktop extension ROM | 524,288 |
-| FFS boot floppy | 901,120 |
-| C/LoadWB including version tag | 292 |
-| Libs/asyncio.library | 6,232 |
-
-The largest contiguous padding run in the reset bank measures 15,388
-bytes. The extension has 35,646 bytes of padding before graphics and
-49,798 bytes between graphics and the fixed stub. These gaps are
-measured from the linked images and cannot be treated as one continuous
-allocation. The compiler map reports zero fatal machine fault sites
-for the desktop extension and 46 for the reset bank. These are
-static compiler diagnostics. The reset count was also 46 before the
-removable-media integration.
+These are separate readings of the desktop's periodic memory counter.
+The first disk library load starts a resident loader. Repeated idle
+measurements would be needed to assess long-term memory use.
+Forward and reverse Name paging in the basic drawer test took 59 and
+45 guest frames. Quit reached the ROM CLI in 114 frames. Restart from
+that CLI took 347 frames.
 
 ## Test coverage
 
-- 11 paired-ROM tests passed. The packaged image booted from DF0,
-  ended the startup CLI and displayed the desktop. Ejecting the boot floppy removed its icon. Inserting a different FFS floppy made its volume appear without user input.
-- The fixture disks exercised independent drawers, sorted forward and
-  reverse paging, icon filtering, a cache hit, placement, Snapshot,
-  Leave Out, Put Away, parent closure, Quit and restart from the ROM CLI.
-- The tests launched a project, checked WBStartup arguments and PROGDIR,
-  delivered AppIcon and Tools events, edited a comment, created and
-  renamed a drawer and executed a disk command.
-- The transfer tests exercised a same-volume drag with a sidecar, numbered
-  duplicate names, recursive copy, concurrent jobs, Trashcan, the missing
-  library requester and Quit with cancellation.
-- A compiled guest exercised the 15 public asyncio.library functions,
-  including packet callbacks, buffer boundaries, a borrowed DOS handle
-  and a wide seek rejected by Classic FFS. All 25 SDK binding cases passed.
-- Separate desktop fixture tests passed for configuration exchange and
-  absolute, relative and bare project tool paths. Layout and AppWindow
-  instruction tests ran separately from the paired-ROM suite.
+The paired-ROM suite ran 13 desktop cases and one compiled AsyncIO guest.
+The Execute case also ran a second time with the optional CopperShell.
+There were 25 separate SDK binding cases and 11 host layout and registration
+cases. The package includes the individual test reports.
 
-The two-drawer test took 57 emulated frames to advance a sorted
-page and 44 to go back. Quit reached the ROM CLI in 108
-frames. Typing loadwb restarted the desktop in 325 frames.
-These measure guest state transitions, and exclude physical input latency.
+- The packaged floppy reached EndCLI and kept RAM Disk visible across
+  ejection and replacement of DF0.
+- Drawer tests exercised two independent windows, tied sort keys across
+  ten-entry pages in both filters, icon cache reuse, placement, Snapshot,
+  Leave Out, Put Away, CLI return and restart.
+- Application and editing tests exercised WBStartup and PROGDIR, AppIcon,
+  Tools, a live AppWindow drop and reply, comment editing through
+  C:CopperInfo, drawer creation and rename, and Execute through both interpreters.
+- Transfer tests exercised same-volume moves with icons, Ctrl-drag copies,
+  a numbered rename on conflict, nested copy, Trashcan creation and confirmed
+  emptying, wrong-disk Retry, Cancel and Quit with a pending transfer.
+- The combined scenario launched a windowed program after EndCLI, delivered
+  an AppWindow drop and collected its startup reply. With two drawers open,
+  the nested and independent copies had written 5,120 and 1,024 bytes when
+  the test observed both working. Cancelling the nested job left the other
+  job running. The test read all 8,192 bytes of the surviving copy from
+  the resulting FFS image and compared them with the expected pattern.
+  Queuing the second job still took 1,147 emulated frames and cancellation
+  took 4,318 frames after the menu action. Floppy latency remains significant.
+- The AsyncIO guest exercised all 15 calls, buffered I/O, append, packet
+  hook cancellation, borrowed handles, wide seeks within Classic limits,
+  rejection of an out-of-range seek and RAM disk operations.
 
-## Reproduce
+## Remaining qualification
 
-From CopperOS with the sibling projects listed in the boot guide, run
+This is a development build. No original LoadWB, third-party Workbench
+fixture set or reference MorphOS 3.20 runtime was supplied for side-by-side
+testing. The library version and passing SDK tests describe the implemented
+interface. They do not establish matching return values and IoErr in every
+case. The ROM implements a subset of icon.library.
 
-```powershell
-.\tools\build_copperbench.ps1 -Verify
-dotnet test ..\CopperSharp68k\Compiler.Tests -c Release --filter FullyQualifiedName~AsyncIoBindingTests
-```
-
-The build verifies the ROM hashes, the original boot checksum and the
-filesystem on a private copy with a normalized boot block. See
-`CopperBench.verify.json` for the file checksums and layout. The release ZIP also
-includes SHA256SUMS, the guest test summary and two emulator screenshots.
-
-## Remaining checks and limitations
-
-Physical 68000 hardware, an original LoadWB, optional CopperShell and
-behavioral equivalence with MorphOS 3.20 remain unverified. The
-64-bit seek register convention is a 68000 adaptation. Reference-only
-tests require external software. The media test covers DF0. The suite did not measure cold versus warm
-artwork reads or force a cache eviction under memory pressure. Swaps during
-writes, all cross-volume and Ctrl-drag combinations, failed Snapshot summaries, power loss during
-replacement, the complete conflict matrix and long-running memory
-pressure still need testing on disposable media.
-
-The Information editor remains in ROM with transient form buffers.
-The boot disk ships without CopperShell. Selection and icon snapshots
-operate on the visible page of ten entries. See the boot guide for
-editor limits, recovery filenames and .backdrop handling.
+Additional qualification includes physical hardware, forced low-memory
+queueing, extended soak and stack measurements, successful seeks beyond
+4 GiB on a capable handler, disk-full and delayed close faults, rollback
+fault injection, more merge and Apply to all combinations, and changes of
+media during active transfers. The RAM handler supports basic file and
+drawer operations and lacks full metadata editing.

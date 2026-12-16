@@ -40,8 +40,10 @@ $async = Join-Path $output 'Libs/asyncio.library'
 dotnet run --project (Join-Path $PSScriptRoot 'AsyncIO.LibraryBuilder') -c Release `
     -p:CopperOSUseLocalCopperSharp=true "-p:CopperSharp68kRoot=$sdk" -- $async
 if ($LASTEXITCODE) { throw 'asyncio.library build failed.' }
+$editor = Join-Path $bin 'CopperInfo'
+if (!(Test-Path -LiteralPath $editor)) { throw 'Rebuild the extension to generate C:CopperInfo.' }
 $disk = Join-Path $output 'CopperBench.adf'
-& $Python -B (Join-Path $PSScriptRoot 'ImageBuilder/build_copperbench.py') --loadwb $load --asyncio $async --output $disk
+& $Python -B (Join-Path $PSScriptRoot 'ImageBuilder/build_copperbench.py') --loadwb $load --asyncio $async --information $editor --output $disk
 if ($LASTEXITCODE) { throw 'FFS image build or verification failed.' }
 if ($Verify) {
     $saved = @{}
@@ -51,6 +53,7 @@ if ($Verify) {
         COPPERSTART_FLOPPY_ARTIFACT_ROOT = $output
         COPPERSTART_LOADWB_FILE = $load
         COPPERSTART_ASYNCIO_FILE = $async
+        COPPERSTART_INFO_FILE = $editor
     }
     try {
         foreach ($key in $settings.Keys) {

@@ -6,7 +6,7 @@ namespace CopperOS.AsyncIO;
 
 public static partial class AsyncLibrary
 {
-    public const string Id = "asyncio.library 51.1 (CopperOS development)";
+    public const string Id = "asyncio.library 51.2 (CopperOS m68k)";
     public const uint DataSize = 46, NegativeBytes = 204;
     private const int Segment = 38, Dos = 42;
     public static int Entry() => -1;
@@ -24,7 +24,7 @@ public static partial class AsyncLibrary
         if (dos.IsNull) { Exec.FreeMem(APTR.FromPointer(lib - NegativeBytes), DataSize + NegativeBytes); return 0; }
         W(lib, Segment, segment); W(lib, Dos, dos.Raw);
         Set(lib, 8, 9); W(lib, 10, CString.ToUInt32("asyncio.library"));
-        Set(lib, 14, 6); W(lib, 20, 51u << 16 | 1);
+        Set(lib, 14, 6); W(lib, 20, 51u << 16 | 2);
         W(lib, 24, CString.ToUInt32(Id));
         return lib;
     }
@@ -82,6 +82,12 @@ internal static class Files
         [M68kRegister(M68kRegister.D1)] uint handle,
         [M68kRegister(M68kRegister.D2)] int offset,
         [M68kRegister(M68kRegister.D3)] int mode);
+    [AmigaLvo(DosLvo.Seek64)] [return: M68kRegister(M68kRegister.D0)]
+    internal static extern long Seek64([M68kRegister(M68kRegister.A6)] uint lib,
+        [M68kRegister(M68kRegister.D1)] uint handle,
+        [M68kRegister(M68kRegister.D2)] int high,
+        [M68kRegister(M68kRegister.D3)] int low,
+        [M68kRegister(M68kRegister.D4)] int mode);
     [AmigaLvo(DosLvo.IoErr)] [return: M68kRegister(M68kRegister.D0)]
     internal static extern uint IoErr([M68kRegister(M68kRegister.A6)] uint lib);
     [AmigaLvo(DosLvo.SetIoErr)] [return: M68kRegister(M68kRegister.D0)]
