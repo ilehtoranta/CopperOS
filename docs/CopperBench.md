@@ -112,7 +112,13 @@ CopperBench uses the Classic reset stack in low memory. CopperStart
 allocates the boot interpreter workspace, temporary command stacks and
 console display from the high end of memory. EndCLI releases the display
 once the desktop owns input and the last console handle closes. The ROM
-CLI allocates a display again on return.
+CLI allocates a display again on return. Intuition uses the high end of
+the free list for temporary window stacks. The Classic filesystem task
+uses 6 KiB and the console and refresh services use 3 KiB each.
+
+The floppy driver keeps a raw DMA buffer and one decoded track. The
+CPU copies verified sectors directly between that track and the caller's
+buffer. This saves 5,632 bytes on a double-density drive.
 
 A DOS process owns the windows, icon cache, application reply ports and
 transfer queue. Each transfer has a separate DOS process, locks, stream
@@ -122,7 +128,8 @@ sizes and dates. The desktop discards incomplete lists and rescans from
 the previous page boundary when a list does not fit. Update, view and
 filter changes invalidate the list. Closing the window, changing media or
 memory pressure releases it. Switching pages claims cached artwork for
-the incoming page before retiring the visible icons. Each of the ten
+the incoming page before retiring the visible icons. Window → Update reuses
+the current page and frees invalid artwork directly. Each of the ten
 cache slots allocates only the space needed for its key and name.
 
 Queued work waits for sufficient total and contiguous memory. Active jobs
@@ -130,7 +137,9 @@ reserve source and destination trees. Workers check DOS volume identities
 and the original file key before processing queued work or retrying the
 library load. Each worker uses a 6 KiB stack. Below 128 KiB free, a new
 copy uses 512-byte chunks and two 1 KiB streams. Otherwise it uses 1 KiB
-chunks and two 2 KiB streams. Nested drawers share temporary staging names.
+chunks and two 2 KiB streams. Each worker allocates scratch buffers from
+the high end of memory. Nested drawers share a source path and temporary
+staging names. The path is shortened again when leaving each directory.
 A disk library request starts a loader with a 16 KiB stack when necessary.
 The loader exits when its queue empties. Loaded libraries retain their own
 open and expunge behavior. CopperStart polls DF0 from the Classic handler.
