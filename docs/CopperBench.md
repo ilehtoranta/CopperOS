@@ -29,7 +29,9 @@ Rebuild both banks after edits in CopperStart.
 | Libs/asyncio.library | Disk-loaded C# stream library |
 | CopperBench.verify.json | Boot block and filesystem check results |
 
-Use PAL OCS, a 68000 and 512 KiB of Chip RAM with no expansion. The
+Use PAL OCS, a 68000 and 512 KiB of Chip RAM with no expansion.
+CopperBench uses a 640 × 256 desktop with four colours. Its two 80-byte
+rows per scanline use 40 KiB of Chip RAM across both bitplanes. The
 startup script runs `C:LoadWB` followed by `EndCLI`. Select Workbench → Quit
 to return to the ROM CLI. Type `loadwb` to start the desktop again.
 
@@ -106,6 +108,12 @@ restores any unanswered transfer prompt.
 
 The ROM desktop lives in CopperStart under
 `native/CopperStart.DesktopProviders`. The public name is workbench.library.
+CopperBench uses the Classic reset stack in low memory. CopperStart
+allocates the boot interpreter workspace, temporary command stacks and
+console display from the high end of memory. EndCLI releases the display
+once the desktop owns input and the last console handle closes. The ROM
+CLI allocates a display again on return.
+
 A DOS process owns the windows, icon cache, application reply ports and
 transfer queue. Each transfer has a separate DOS process, locks, stream
 buffers and reply ports. Completion releases the worker's library reference.
@@ -114,13 +122,18 @@ sizes and dates. The desktop discards incomplete lists and rescans from
 the previous page boundary when a list does not fit. Update, view and
 filter changes invalidate the list. Closing the window, changing media or
 memory pressure releases it. Switching pages claims cached artwork for
-the incoming page before retiring the visible icons.
+the incoming page before retiring the visible icons. Each of the ten
+cache slots allocates only the space needed for its key and name.
 
 Queued work waits for sufficient total and contiguous memory. Active jobs
 reserve source and destination trees. Workers check DOS volume identities
 and the original file key before processing queued work or retrying the
-library load. The first disk library load starts a resident loader with a 16 KiB stack
-in the CopperBench profile. CopperStart polls DF0 from the Classic handler.
+library load. Each worker uses a 6 KiB stack. Below 128 KiB free, a new
+copy uses 512-byte chunks and two 1 KiB streams. Otherwise it uses 1 KiB
+chunks and two 2 KiB streams. Nested drawers share temporary staging names.
+A disk library request starts a loader with a 16 KiB stack when necessary.
+The loader exits when its queue empties. Loaded libraries retain their own
+open and expunge behavior. CopperStart polls DF0 from the Classic handler.
 CopperBench reads the resulting DOS volume list roughly once per second.
 RAM Disk is available independently of CopperShell.
 Temporary copies are staged in the destination directory. A failed

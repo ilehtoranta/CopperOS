@@ -1,94 +1,101 @@
-# CopperBench verification on 16 December 2026
+# CopperBench memory audit and verification on 16 December 2026
 
 ## Configuration and build
 
 The target was a PAL OCS A500 with a 68000, 524,288 bytes of Chip RAM,
 zero Slow RAM and zero Fast RAM in the lightweight emulator. Isolated
-checkouts used CopperOS `67c6d129` and CopperStart `03943287` with the
-review changes, CopperSharp68k `3e7e2649`, CopperFS `92189040` and
+checkouts used CopperOS `48b24cb5` and CopperStart `5883fe31` with the
+memory changes, CopperSharp68k `3e7e2649`, CopperFS `92189040` and
 CopperScreen `9b0d8ab1`. The two banks use the CopperBench profile
 and Classic OFS/FFS.
 
 | Image | Bytes | SHA-256 |
 | --- | ---: | --- |
-| Reset ROM | 524,288 | `3c394861363ebea95569c92b132788adb67322ddf0904a8e0cb4d3d734461907` |
-| Desktop ROM | 524,288 | `31bdb062076dc47a87f87f862b325aab82907b4cc295846a2ea64249e1355b60` |
-| CopperBench.adf | 901,120 | `a5fb0beaa361baa43ed665e6dbc434ca44b2093be5489cc779554d9aa9b7ce19` |
+| Reset ROM | 524,288 | `3a00ff84b27b6077413672f074ca3d93f79d1368c6cb61c7ac910ef173a5da0b` |
+| Desktop ROM | 524,288 | `80f71970c4ebf6593f63d1646279441c2f6b759ae4157e6545653da52c22a6de` |
+| CopperBench.adf | 901,120 | `512db535f7e21af8d667c43570338088ee688b56335540ced71581437dd6d515` |
 
-The compiler maps show 513,630 bytes for the reset image and 372,106
-bytes for the desktop before graphics linking. The reset ROM was identical
-to the previous build. The desktop grew by 1,010 bytes. The linker added
-77,178 bytes of graphics at $E6B000 and installed the entry stub at $E7F000.
+The compiler maps show 514,052 bytes in the reset image and 373,742
+bytes in the desktop image before linking 77,178 bytes of graphics.
+Both report zero managed allocation sites. Guest Exec allocations are
+measured below.
 
 The original boot checksum passed. The filesystem verifier checked a
 private copy with a normalized boot block. All four files matched their
 inputs by hash. The minimal disk contains LoadWB (292 bytes), CopperInfo
-(2,672 bytes), asyncio.library (6,940 bytes) and Startup-Sequence (16 bytes).
+(2,696 bytes), asyncio.library (6,940 bytes) and Startup-Sequence (16 bytes).
 The optional command test used a separate floppy with CopperShell
-(160,684 bytes) installed in L:.
+(160,800 bytes) installed in L:.
 
-## Review findings and changes
+## Allocation audit
 
-- A transfer requester previously took focus without a menu. The missing
-  library test could no longer reach Quit. Transfer prompts now provide a
-  Workbench menu. Cancelling from the menu also closes a cancelled worker's
-  request before reclaiming its job.
-- Retiring the outgoing icon page evicted artwork needed by the incoming
-  page. The old ROM reused seven of nine available images. The updated
-  code reused all nine by claiming those images before adding the outgoing
-  page to the cache.
-- A sorted page turn previously enumerated the whole directory and looked
-  up each required sidecar. A complete multi-page list of filtered names
-  and keys can now use a 1 KiB buffer per drawer. This is optional above
-  64 KiB free. Reclaiming the buffer, exceeding its capacity or failing
-  to allocate it leaves the bounded forward and reverse scans available.
-- Select Contents now builds the new selection separately. It searches
-  only the existing manual positions for matches. This removes the
-  quadratic search through previously selected names in a default drawer.
-- Date view and Information now read DOS days directly. Converting
-  to 32-bit seconds first wrapped dates beyond the seconds limit. Host
-  tests check January, March and December boundaries for every year from
-  1978 through 9999. Decimal formatting uses one division per digit.
-- AsyncIO line readers now scan contiguous bytes and update the cursor
-  per span. Guest checks cover a line longer than the output field,
-  newlines at the start of the next buffer, a final unterminated line
-  and end-of-file handling.
+The desktop still uses 640 × 256 PAL and four colours. Its two 80-byte
+rows per scanline cost 40,960 bytes for the screen pixels. Changing display
+quality was unnecessary. The audit found the following sources of pressure.
 
-## Memory and timing
+- **Boot stack.** The previous bootstrap reserved 32 KiB and returned
+  26 KiB during startup. The remaining 6 KiB at $76800–$77FFF kept the
+  last 32 KiB separate. The CopperBench profile now uses the Classic
+  reset stack at $7000–$7FFF in the low Exec reserve.
+- **CLI.** The console bitmap and Copper list cost 16,032 bytes. The last
+  console close releases them while the desktop owns input. A later open
+  or a return to the ROM CLI recreates the display. The display, startup
+  script workspace and temporary command stacks allocate from the high
+  end so they can coalesce after EndCLI. The CLI command stack size is
+  unchanged.
+- **Library loading.** An idle loader previously retained its process and
+  16 KiB stack. Requests now enter the queue under the same semaphore
+  that protects retirement. An empty queue lets the CopperBench loader
+  exit. The next disk miss can start another loader. Libraries continue
+  to follow their own expunge rules.
+- **Transfers.** Each worker stack is 6 KiB, down from 8 KiB. Directory
+  traversal is iterative. Sharing four staging names across the walk
+  saves 112 bytes per nested level. Below 128 KiB free, each new copy
+  uses 512-byte chunks and two 1 KiB streams. This saves another 2,560
+  bytes per active copy at the cost of more I/O calls. Above that
+  threshold the normal 1 KiB chunk and two 2 KiB streams remain.
+- **Artwork.** The ten-entry cache stores names at their actual length
+  instead of reserving 108 bytes each. The 1 KiB sorted listing limit
+  and rescan fallback remain in place.
 
-| Workload | Free Chip RAM, bytes | Largest free block, bytes |
-| --- | ---: | ---: |
-| Packaged floppy after EndCLI | 283,448 | 225,256 |
-| Two open drawers after icon edits | 275,968 | 225,256 |
-| One active copy | 232,888 | 193,464 |
-| Two file workers | 221,696 | 179,224 |
-| After both jobs and refresh | 252,104 | 179,224 |
-| Windowed application followed by nested and independent copies | 212,368 | 174,992 |
+## Measurements
 
-Idle memory and the two-drawer readings were unchanged. The combined
-workload had a 2,024-byte larger contiguous block. The separate two-worker
-sample had 224 fewer free bytes and a 4,952-byte smaller largest block.
-These periodic readings depend on the stage of each copy and allocation
-order. In the AsyncIO probe the first library open reduced free memory
-from 254,808 to 230,432 bytes, including the resident loader. The first
-stream reduced it from 229,032 to 227,344 bytes.
+The baseline is the previous packaged CopperBench review build from
+16 December. Both builds ran the same scenarios in the lightweight A500
+emulator. The harness read the guest Exec free list, checked the bounds
+and sum against the memory header, and recorded the actual screen bitmap.
+All figures below are bytes. Each pair shows **previous → updated**.
+Outside counts all free bytes beyond the largest free block.
 
-| Emulator observation | Previous build, frames | Review build, frames |
-| --- | ---: | ---: |
-| Next / previous page in basic Name view | 60 / 46 | 31 / 18 |
-| Sorted next page across all views and filters | 435–438 | 31–32 |
-| Sorted previous page across all views and filters | 420–424 | 16–18 |
-| Recursive drawer copy | 4,418 | 4,411 |
-| First write in the nested copy | 1,551 | 1,555 |
-| Wait for both workers to write after queueing | 1,496 | 1,499 |
-| Complete cancellation after the menu action | 1,612 | 1,494 |
-| Quit to CLI / restart | 114 / 347 | 114 / 347 |
+| Sampling point | Free | Largest block | Outside | Free blocks |
+| --- | ---: | ---: | ---: | ---: |
+| Packaged disk after EndCLI | 283,312 → 305,464 | 225,256 → 302,848 | 58,056 → 2,616 | 19 → 16 |
+| Two open drawers after icon edits | 275,872 → 298,008 | 225,256 → 286,032 | 50,616 → 11,976 | 32 → 24 |
+| Before queueing the two copies | 251,744 → 291,416 | 201,904 → 264,800 | 49,840 → 26,616 | 39 → 26 |
+| Two active copies | 216,200 → 257,464 | 179,224 → 254,096 | 36,976 → 3,368 | 36 → 34 |
+| After both copies and refresh | 251,944 → 291,512 | 179,224 → 256,344 | 72,720 → 35,168 | 35 → 32 |
+| AppWindow and nested transfer scenario | 209,824 → 253,736 | 172,744 → 249,360 | 37,080 → 4,376 | 32 → 32 |
 
-Frame counts measure the emulator test from input to the observed state
-change. They include scheduling and disk position effects. The sorted
-case uses the same 13 files as the previous build with an additional
-icon round trip before the sort tests. Each range covers eight page
-changes, one per sort key and filter combination.
+The drawer and transfer scenarios use separate floppy fixtures. Compare
+the transfer cleanup row with the pre-transfer row for that same fixture.
+These samples are taken at specific interaction points. The desktop's
+periodic counters can differ slightly. The task dumps include the leading
+zero bytes seen on each stack. They are a diagnostic snapshot and cannot
+prove the maximum stack depth for every execution path.
+
+After EndCLI, 99.1% of free RAM was in one block, up from 79.5%.
+The largest block grew by 77,592 bytes. In the two-copy test an earlier
+recursive copy had already loaded AsyncIO. Both transfer stacks had
+4,734 leading zero bytes in the active sample. After both copies and
+refresh there were 96 more free bytes than before queueing them. The
+largest block shrank by 8,456 bytes, compared with 22,680 previously.
+The free list remains fragmented even when total free memory recovers.
+The test verifies that the idle loader task is gone after cleanup.
+
+The artwork cache reused all nine icons on the return page.
+The recursive copy took 4,408 emulator frames compared with 4,411
+previously. Quit and restart stayed at 114 and 347 frames. These are
+observations of individual runs and include disk and scheduler timing.
 
 ## Coverage and limits
 
@@ -96,7 +103,9 @@ The paired-ROM suite ran 21 desktop cases and one compiled AsyncIO guest.
 The Execute case also ran a second time with the optional CopperShell.
 There were 25 separate SDK binding cases and 12 layout, calendar and
 registration cases. All 60 executions across 59 distinct cases passed.
-The review archive includes their TRX reports.
+The audit archive includes their TRX reports. Separate tests that need
+expanded memory and original Workbench applications are outside this
+512 KiB configuration.
 
 - The packaged floppy reached EndCLI and stayed active. An idle disk swap
   replaced the floppy icon while RAM Disk remained mounted. The drawer
@@ -122,9 +131,10 @@ The review archive includes their TRX reports.
   The test checked each byte of the copy on the FFS image. Stay restored
   a missing-library prompt, then Cancel Transfer dismissed it without
   quitting. Other cases covered Retry and Cancel Transfers and Quit.
-- A WBStartup client held memory until 40,656 bytes remained available.
-  The job stayed queued for 100 frames. After release via Tools, the worker
-  copied the file and the drawer showed the expected 1,301-byte result.
+- A WBStartup client held memory until 38,248 bytes remained available.
+  The job stayed queued for 100 frames. Releasing 64 KiB via Tools started
+  the worker with a 512-byte chunk. The second release returned the rest.
+  The drawer showed the expected 1,301-byte copy.
 - The combined scenario launched a windowed program after EndCLI, delivered
   a two-file AppWindow drop and collected its startup reply. With two drawers
   open, a nested and an independent copy both made progress. Cancelling the
@@ -136,7 +146,7 @@ The review archive includes their TRX reports.
 
 ## Reproducing the checks
 
-For the isolated review build, use the five base revisions above and apply
+For the isolated audit build, use the five base revisions above and apply
 each patch in Reports to its matching repository. For a checkout already
 containing these changes, use the [boot guide](CopperBench.md) directly.
 Run `tools/build_copperbench.ps1 -Verify` in CopperOS. To exercise the
@@ -159,7 +169,7 @@ return values and IoErr behavior on a reference system unverified.
 The ROM implements a subset of icon.library.
 
 Additional qualification includes physical hardware, sustained low-memory
-operation, stack measurements, successful seeks beyond 4 GiB on a capable
+operation, worst-case stack measurements, successful seeks beyond 4 GiB on a capable
 handler, disk-full and delayed close faults, rollback fault injection,
 same-volume merge cleanup with icons, read-only media and disk changes
 during active transfers. The RAM handler stores comments, protection and
