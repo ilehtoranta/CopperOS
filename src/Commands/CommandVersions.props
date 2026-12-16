@@ -245,5 +245,9 @@
       <Version>1.0</Version>
       <Date>31.10.2026</Date>
     </_CopperOSCommandVersion>
+    <_CopperOSCommandVersion Include="LoadWB" Condition="'$(CopperOSCommandName)' == 'LoadWB'">
+      <Version>1.0</Version>
+      <Date>15.12.2026</Date>
+    </_CopperOSCommandVersion>
   </ItemGroup>
 </Project>
