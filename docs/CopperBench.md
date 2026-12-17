@@ -117,8 +117,8 @@ console display from the high end of memory. EndCLI releases the display
 once the desktop owns input and the last console handle closes. The ROM
 CLI allocates a display again on return. Intuition uses the high end of
 the free list for temporary window stacks. The Classic filesystem task
-uses 6 KiB, the console and refresh services use 3 KiB each and the
-RAM Disk handler uses 2 KiB.
+uses 5 KiB. The console, Intuition refresh service and RAM Disk handler
+each use 2 KiB. The desktop process keeps its 6,000-byte stack.
 
 The floppy driver keeps a raw DMA buffer and one decoded track. The
 CPU copies verified sectors directly between that track and the caller's
@@ -131,28 +131,31 @@ saving another 4,288 bytes per such mount. Other geometries start with
 A DOS process owns the windows, icon cache, application reply ports and
 transfer queue. Each transfer has a separate DOS process, locks, stream
 buffers and reply ports. Completion releases the worker's library reference.
-Each multi-page text view can retain up to 1 KiB of filtered names, types,
-sizes and dates. The desktop discards incomplete lists and rescans from
-the previous page boundary when a list does not fit. Update, view and
-filter changes invalidate the list. Closing the window, changing media or
-memory pressure releases it. Switching pages claims cached artwork for
-the incoming page before retiring the visible icons. Window → Update reuses
-the current page and frees invalid artwork directly. Changing the view
-or filter reuses that page too. Sorted page turns preserve one boundary
-row in the scan buffer. Each of the ten
-cache slots allocates only the space needed for its key and name.
-Drawer scans, queued path lookups and dialog forms use the high end of
-the free list. The Information editor sizes its decoding buffer to the
-escaped text and releases it after each save attempt. Mounted volumes
+Multi-page text views retain only the populated rows of a filtered list,
+up to 1 KiB of names, types, sizes and dates. The scan uses a temporary
+1 KiB buffer when memory permits. If the rows overflow it or the exact
+copy cannot be allocated, paging rescans from the previous boundary.
+Update, view and filter changes invalidate the list. Closing the window,
+changing media or memory pressure releases it.
+
+Each drawer reuses its 1,360-byte page across view and filter changes,
+updates and page turns. Sorted turns preserve one boundary row in the
+scan buffer. For icon turns, the cache temporarily holds the outgoing
+artwork too. The new page claims matching icons before the desktop
+trims the cache to ten entries and reads missing artwork. An explicit
+Update discards stale artwork. Cache keys use variable-length names.
+Drawer scans, window specifications, icon file input, queued path lookups
+and dialog forms use the high end of the free list. The Information
+editor sizes its decoding buffer to the escaped text and releases it after each save attempt. Mounted volumes
 reserve space for the actual DOS name. Each desktop shortcut uses a
 152-byte record, plus the path and any loaded icon artwork.
 
 Queued work waits for sufficient total and contiguous memory. Active jobs
 reserve source and destination trees. Workers check DOS volume identities
 and the original file key before processing queued work or retrying the
-library load. Each worker uses a 6 KiB stack. Below 128 KiB free, a new
+library load. Each worker uses a 4 KiB stack. Below 128 KiB free, a new
 copy uses 512-byte chunks and two 1 KiB streams. Otherwise it uses 1 KiB
-chunks and two 2 KiB streams. Each worker allocates scratch buffers from
+chunks and two 2 KiB streams. The worker process, stack and scratch buffers use
 the high end of memory. Nested drawers share a source path and temporary
 staging names. The same buffer holds the .info name while handling an
 icon. A worker restores the parent path when leaving a directory. Only
