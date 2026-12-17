@@ -108,13 +108,17 @@ restores any unanswered transfer prompt.
 
 The ROM desktop lives in CopperStart under
 `native/CopperStart.DesktopProviders`. The public name is workbench.library.
-CopperBench uses the Classic reset stack in low memory. CopperStart
+CopperBench uses the Classic reset stack in low memory. Exec reports
+that stack separately from the initial task's 4 KiB user stack. DOS
+reuses the reserved user stack after the boot block returns when its
+identity and bounds still match the bootstrap record. CopperStart
 allocates the boot interpreter workspace, temporary command stacks and
 console display from the high end of memory. EndCLI releases the display
 once the desktop owns input and the last console handle closes. The ROM
 CLI allocates a display again on return. Intuition uses the high end of
 the free list for temporary window stacks. The Classic filesystem task
-uses 6 KiB and the console and refresh services use 3 KiB each.
+uses 6 KiB, the console and refresh services use 3 KiB each and the
+RAM Disk handler uses 2 KiB.
 
 The floppy driver keeps a raw DMA buffer and one decoded track. The
 CPU copies verified sectors directly between that track and the caller's
@@ -133,11 +137,15 @@ the previous page boundary when a list does not fit. Update, view and
 filter changes invalidate the list. Closing the window, changing media or
 memory pressure releases it. Switching pages claims cached artwork for
 the incoming page before retiring the visible icons. Window → Update reuses
-the current page and frees invalid artwork directly. Each of the ten
+the current page and frees invalid artwork directly. Changing the view
+or filter reuses that page too. Sorted page turns preserve one boundary
+row in the scan buffer. Each of the ten
 cache slots allocates only the space needed for its key and name.
 Drawer scans, queued path lookups and dialog forms use the high end of
 the free list. The Information editor sizes its decoding buffer to the
-escaped text and releases it after each save attempt.
+escaped text and releases it after each save attempt. Mounted volumes
+reserve space for the actual DOS name. Each desktop shortcut uses a
+152-byte record, plus the path and any loaded icon artwork.
 
 Queued work waits for sufficient total and contiguous memory. Active jobs
 reserve source and destination trees. Workers check DOS volume identities

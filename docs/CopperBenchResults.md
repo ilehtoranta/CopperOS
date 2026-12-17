@@ -4,19 +4,19 @@
 
 The target was a PAL OCS A500 with a 68000, 524,288 bytes of Chip RAM,
 zero Slow RAM and zero Fast RAM in the lightweight emulator. Isolated
-checkouts used CopperOS `9e638a5e`, CopperStart `fd5aa4e6`,
-CopperSharp68k `3e7e2649`, CopperFS `92189040` and CopperScreen
-`9b0d8ab1`. The changes were applied to CopperStart, CopperFS and
-CopperOS documentation. The two banks use the CopperBench profile
-and Classic OFS/FFS.
+checkouts used CopperOS `bb07ef6f`, CopperStart `ca8548b9`,
+CopperSharp68k `3e7e2649`, CopperFS `b2e92ed0` and CopperScreen
+`5475f8e2`. This build includes the CopperStart changes in the archive and
+updated CopperOS documentation. The two banks use the CopperBench
+profile and Classic OFS/FFS.
 
 | Image | Bytes | SHA-256 |
 | --- | ---: | --- |
-| Reset ROM | 524,288 | `c5e53c254a76b39318ae9acf3885daf0891012b8051557f4f52d2c5d40680ff3` |
-| Desktop ROM | 524,288 | `84e075a7ee9e9bc5f9367d7dbad15569ad079a572af790e85c7bff9614da9fb9` |
+| Reset ROM | 524,288 | `3cd21cec548ac8a5ad9bdf8de020f585bf7e4c6bf2fbecd4375b5f9facf0863c` |
+| Desktop ROM | 524,288 | `a35d12bff5ab63804705d377786f5e7f9ed781d4e1fd20e98c8be1dcd28ed251` |
 | CopperBench.adf | 901,120 | `40f1ac7057122f107f9820758c0dd801ce7aa7f28245ba670d67444491d1d1e4` |
 
-The compiler maps show 513,560 bytes in the reset image and 373,942
+The compiler maps show 513,956 bytes in the reset image and 374,334
 bytes in the desktop image before linking 77,178 bytes of graphics.
 Both report zero managed allocation sites. Guest Exec allocations are
 measured below.
@@ -26,44 +26,42 @@ private copy with a normalized boot block. All four files matched their
 inputs by hash. The minimal disk contains LoadWB (292 bytes), CopperInfo
 (2,736 bytes), asyncio.library (6,940 bytes) and Startup-Sequence (16 bytes).
 The optional command test used a separate floppy with CopperShell
-(160,800 bytes) installed in L:.
+(161,808 bytes) installed in L:.
 
 ## Allocation audit
 
-The screen still uses two 640 × 256 PAL bitplanes with 80 bytes per row.
-The bitmap occupies 40,960 bytes and supports four colours. Stack sizes
-and stream buffer sizes are unchanged.
+The 640 × 256 PAL bitmap still has two bitplanes, 80 bytes per row and
+four colours. It uses 40,960 bytes. No screen or stream buffer was reduced.
 
-- **Floppy metadata cache.** CopperStart builds its native handler from
-  CopperFS. With the CopperBench profile, mounts with 11 sectors per
-  track and 512-byte blocks request eight optional metadata pages
-  instead of 16. Each page costs 512 bytes plus a 20-byte header,
-  rounded to 536 bytes. This saves 4,288 bytes when all pages fit.
-  Track buffering and the DOS cache resizing interface are unchanged.
-  Large working sets may need more metadata reads.
-- **Process placement.** Previously the temporary 16 KiB library loader
-  could leave a gap below the code it loaded. DOS now allocates ordinary
-  child processes requesting at least 16 KiB of stack from the high end
-  in this profile. Boot services and handlers keep their original policy.
-  The threshold also affects applications with large stack requests.
-- **Transfers.** A worker uses one mutable source path with space for
-  the .info suffix. Each lookup restores the recorded length or writes
-  the suffix there, including when a failed move needs rollback.
-  A root allocation falls from 2,024 to 1,384 bytes after alignment.
-  Nested levels still cost 624 bytes. Conflict renames reserve only the
-  actual final path plus its terminator. The queued source and target
-  names stay immutable.
-- **Desktop scratch space.** Scan buffers, queue setup and dialogs use
-  high memory and retry after cache eviction. CopperInfo decodes edited
-  tool types directly from the form into a buffer sized to the input
-  and terminator. It previously allocated another 4,096 bytes and
-  copied the whole input before parsing. The original form remains
-  available for retry on errors.
+- **Boot stack.** Exec reserves an initial 4 KiB user stack inside its
+  system area. After the boot block returned, DOS allocated another
+  4 KiB for the same task and kept it while waiting. The CopperBench
+  profile reuses the initial stack when the recorded task and stack
+  bounds are consistent and the stack is below the supervisor stack.
+  Otherwise it keeps the original allocation path. Exec publishes the
+  actual supervisor bounds before it computes its checksum.
+- **RAM Disk.** The handler processes one packet at a time and walks
+  directories iteratively. Its private stack changes from 4 KiB to
+  2 KiB in this profile. Application and physical disk handler stacks
+  are unchanged. The RAM disk retains its 512-byte data blocks.
+- **Volumes and shortcuts.** Each mounted volume used to take 280 bytes.
+  A size prefix, list fields, name, colon and terminator take 22 bytes
+  plus the DOS name length before alignment. Each initial volume costs
+  32 bytes. A shortcut retains 152 bytes plus its path and artwork.
+  The 260-byte FileInfoBlock used by Examine is released before
+  allocating the shortcut, saving 128 bytes per retained shortcut.
+  Temporary Disk.info and backdrop buffers use the high end of memory.
+- **Drawer pages.** Changing the sort key or filter reuses the existing
+  1,360-byte page. A sorted page turn copies only one 132-byte boundary
+  row into the scan buffer, saving 1,224 bytes of peak allocation after
+  alignment compared with a second full page. Allocation failure before
+  the scan leaves the outgoing page intact. Icon page turns still hold
+  the old page while retrieving incoming artwork from the cache.
 
 ## Measurements
 
-The previous build came from CopperOS `9e638a5e` and CopperStart
-`fd5aa4e6`. Both runs used the same desktop fixtures. The harness read
+The baseline was the clean main build from the five revisions above.
+Both runs used the same desktop fixtures for the six samples. The harness read
 the guest Exec free list, checked the bounds and sum against the memory
 header and examined the live screen bitmap. All sizes below are bytes.
 Each pair shows **previous → updated**. Outside counts free bytes outside
@@ -71,42 +69,49 @@ the largest contiguous block.
 
 | Sampling point | Free | Largest block | Outside | Free blocks |
 | --- | ---: | ---: | ---: | ---: |
-| Packaged disk after EndCLI | 315,216 → 319,480 | 312,576 → 316,864 | 2,640 → 2,616 | 17 → 16 |
-| Two open drawers after icon edits | 307,712 → 312,000 | 295,624 → 299,912 | 12,088 → 12,088 | 25 → 25 |
-| Before queueing the two copies | 301,144 → 305,432 | 274,504 → 292,648 | 26,640 → 12,784 | 25 → 29 |
-| Two active copies | 269,696 → 276,480 | 264,832 → 270,544 | 4,864 → 5,936 | 28 → 32 |
-| After both copies and refresh | 301,240 → 305,528 | 274,456 → 295,376 | 26,784 → 10,152 | 31 → 33 |
-| AppWindow and nested transfer scenario | 264,664 → 271,448 | 257,480 → 267,816 | 7,184 → 3,632 | 30 → 30 |
+| Packaged disk after EndCLI | 319,480 → 326,120 | 316,864 → 323,288 | 2,616 → 2,832 | 16 → 17 |
+| Two open drawers after icon edits | 312,000 → 318,768 | 299,912 → 306,792 | 12,088 → 11,976 | 25 → 21 |
+| Before queueing the two copies | 305,432 → 312,096 | 292,648 → 299,400 | 12,784 → 12,696 | 29 → 27 |
+| Two active copies | 273,976 → 283,120 | 268,296 → 279,800 | 5,680 → 3,320 | 32 → 28 |
+| After both copies and refresh | 305,528 → 312,168 | 295,376 → 301,960 | 10,152 → 10,208 | 33 → 31 |
+| AppWindow and nested transfer scenario | 271,448 → 278,088 | 267,816 → 274,552 | 3,632 → 3,536 | 30 → 31 |
 
 Compare the cleanup row with the pre-transfer row for the same fixture.
 The initial recursive copy has already loaded AsyncIO at that point.
 The periodic desktop counters can differ slightly from the direct heap
 samples as the guest runs.
 
-All six samples gained free and contiguous memory. After the two
-transfers the largest block gained 20,920 bytes over the previous
-build. The updated build had 2,728 more contiguous bytes at cleanup
-than before queueing. The two-worker sample still had 1,072 more bytes
-outside its largest block than its baseline. The number of free blocks
-also increased at some points. These snapshots depend on scheduling
-and do not establish worst-case fragmentation over a long session.
+All six samples gained free and contiguous memory. The 6,640-byte idle
+gain consists of the reused initial stack (4,096), smaller RAM Disk
+stack (2,048) and two shorter mounted-volume records (496). The largest
+free block gained 6,424 bytes at idle, 11,504 during two concurrent
+copies and 6,584 at cleanup. Free space outside the largest block grew
+by 216 bytes at idle and 56 bytes at cleanup. During two active copies
+it fell by 2,360 bytes. The sampling phase can vary between runs.
 
-The tests reject adjacent free blocks and check that less than one
-loader stack's worth of free memory lies outside the largest block
-before queueing and after cleanup in this fixture. They also check
-the first 512 bytes of the cleared 3 KiB and 6 KiB stacks. The smallest
-leading zero region observed was 2,574 bytes for the console, 2,605
-for Intuition refresh and 4,205 for the filesystem. Zero regions cannot
-establish maximum stack depth.
+The additional RAM Disk merge sample showed 301,504 bytes free in 35
+blocks. The largest was 288,048 bytes. No previous merge sample was
+available for comparison.
 
-### Timing trade-offs
+The tests checked the live supervisor stack pointer against the published
+range, the Exec checksum and the initial task stack against the original
+boot record. The smallest leading zero region was 1,526 bytes for RAM
+Disk, 2,354 for the initial task, 2,574 for the console, 2,605 for
+Intuition refresh and 4,205 for the physical disk handler. These samples
+are diagnostic. They cannot establish worst-case stack use or long-term
+fragmentation.
 
-Starting the desktop took 593 frames versus 594 previously. The recursive
-copy took 4,715 frames versus 4,389 previously, a 7.4% increase.
-Returning to the ROM CLI took 114 frames on both runs. Restarting the
-desktop from the CLI took 480 frames versus 346. These runs include
-floppy rotation, scheduling and cache misses. The measurements compare
-the complete builds and do not isolate the effect of any one change.
+The drawer tests checked the same page address across all four text
+sort modes with both filters, including forward and reverse paging.
+The disk swap test replaced the boot volume with a longer volume name
+and checked that the RAM Disk remained visible.
+
+### Timings
+
+Starting the desktop took 593 emulator frames and returning to the CLI
+took 114 frames in both builds. Recursive copying took 4,715 frames
+compared with 4,709 previously. Restarting took 480 compared with 479.
+These single runs include disk rotation and task scheduling.
 
 ## Coverage and limits
 
@@ -116,7 +121,8 @@ The Execute case also ran a second time with the optional CopperShell.
 There were 25 separate SDK binding cases and 12 layout, calendar and
 registration cases. All 64 executions across 63 distinct cases passed.
 The audit archive includes their TRX reports. Another 141 filesystem
-geometry and buffer instruction tests passed separately. The CopperFS
+geometry and buffer instruction tests and 27 Exec bootstrap tests
+passed separately. The CopperFS
 solution and sparse-storage replay have different fixture requirements
 and are excluded from the CopperBench totals. Separate tests that need
 expanded memory and original Workbench applications are outside this
@@ -151,7 +157,7 @@ expanded memory and original Workbench applications are outside this
   The test checked each byte of the copy on the FFS image. Stay restored
   a missing-library prompt, then Cancel Transfer dismissed it without
   quitting. Other cases covered Retry and Cancel Transfers and Quit.
-- A WBStartup client held memory until 44,072 bytes remained available.
+- A WBStartup client held memory until 42,520 bytes remained available.
   The job stayed queued for 100 frames. Releasing 64 KiB via Tools started
   the worker with a 512-byte chunk. The second release returned the rest.
   The drawer showed the expected 1,301-byte copy.
@@ -178,6 +184,19 @@ for the additional checks.
 
 ```text
 FullyQualifiedName~CopperBenchLayoutTests|FullyQualifiedName~RegistrationBorrowsCallerObjectsAndRemovalFreesOnlyItsOwnRecord|FullyQualifiedName~CompiledClosedWorkbenchAppIconEntryReturnsNativeFailureWithoutAllocating
+```
+
+For the filesystem checks, run the same project with this filter.
+
+```text
+FullyQualifiedName~FileSystemGeometryInstructionTests|FullyQualifiedName~NativeFileSystemBufferInstructionTests
+```
+
+In CopperStart/tests/CopperStart.Exec.Tests, use this filter for the
+additional bootstrap checks.
+
+```text
+FullyQualifiedName~CopperStart.Exec.Tests.BootstrapTests|FullyQualifiedName~CopperStart.Exec.Tests.CopperStartBootstrapTests
 ```
 
 ## Remaining qualification
