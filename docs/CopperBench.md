@@ -118,7 +118,11 @@ uses 6 KiB and the console and refresh services use 3 KiB each.
 
 The floppy driver keeps a raw DMA buffer and one decoded track. The
 CPU copies verified sectors directly between that track and the caller's
-buffer. This saves 5,632 bytes on a double-density drive.
+buffer. This saves 5,632 bytes on a double-density drive. The Classic
+filesystem still caches a full track. On 11-sector tracks with 512-byte
+blocks the CopperBench profile starts with eight extra metadata buffers,
+saving another 4,288 bytes per such mount. Other geometries start with
+16. DOS can adjust this cache after mounting.
 
 A DOS process owns the windows, icon cache, application reply ports and
 transfer queue. Each transfer has a separate DOS process, locks, stream
@@ -131,6 +135,9 @@ memory pressure releases it. Switching pages claims cached artwork for
 the incoming page before retiring the visible icons. Window → Update reuses
 the current page and frees invalid artwork directly. Each of the ten
 cache slots allocates only the space needed for its key and name.
+Drawer scans, queued path lookups and dialog forms use the high end of
+the free list. The Information editor sizes its decoding buffer to the
+escaped text and releases it after each save attempt.
 
 Queued work waits for sufficient total and contiguous memory. Active jobs
 reserve source and destination trees. Workers check DOS volume identities
@@ -139,8 +146,13 @@ library load. Each worker uses a 6 KiB stack. Below 128 KiB free, a new
 copy uses 512-byte chunks and two 1 KiB streams. Otherwise it uses 1 KiB
 chunks and two 2 KiB streams. Each worker allocates scratch buffers from
 the high end of memory. Nested drawers share a source path and temporary
-staging names. The path is shortened again when leaving each directory.
-A disk library request starts a loader with a 16 KiB stack when necessary.
+staging names. The same buffer holds the .info name while handling an
+icon. A worker restores the parent path when leaving a directory. Only
+the final name of a conflict rename needs an extra reservation.
+
+CopperBench's DOS profile allocates tagged child processes requesting
+at least 16 KiB of stack from the high end. This includes the disk library
+loader, whose 16 KiB stack can then be reclaimed above the loaded code.
 The loader exits when its queue empties. Loaded libraries retain their own
 open and expunge behavior. CopperStart polls DF0 from the Classic handler.
 CopperBench reads the resulting DOS volume list roughly once per second.
