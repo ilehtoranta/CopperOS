@@ -1,22 +1,22 @@
-# CopperBench memory audit and verification on 17 December 2026
+# CopperBench memory audit and verification on 18 December 2026
 
 ## Configuration and build
 
 The target was a PAL OCS A500 with a 68000, 524,288 bytes of Chip RAM,
 zero Slow RAM and zero Fast RAM in the lightweight emulator. Isolated
-checkouts used CopperOS `c118bdbf`, CopperStart `70a5926d`,
+checkouts used CopperOS `c3b41017`, CopperStart `67123b46`,
 CopperSharp68k `3e7e2649`, CopperFS `b2e92ed0` and CopperScreen
-`afea3503`. This build includes the CopperStart changes in the archive and
+`9cb8f486`. This build includes the CopperStart changes in the archive and
 updated CopperOS documentation. The two banks use the CopperBench
 profile and Classic OFS/FFS.
 
 | Image | Bytes | SHA-256 |
 | --- | ---: | --- |
-| Reset ROM | 524,288 | `3ed7640770a9ccbe6686ebff81229dc5cccf0db69204d2c6c7e3bdf90b0ea194` |
-| Desktop ROM | 524,288 | `701373529e975c0929c7aba4ee6974dd700d9ddbdcf7ab08735ef614e472aba8` |
+| Reset ROM | 524,288 | `5d2349693aa14febf651d888381438341c8262ab36f1e213e16e0a277f0b0e37` |
+| Desktop ROM | 524,288 | `e9aa530e11f3b3979e8e3cbc71020c802a4052217074a12172852376cfd57b1f` |
 | CopperBench.adf | 901,120 | `7b610ac10a809453bf5518e4ea89d10f02a2f8c6b055c729a407e801c96aaa1b` |
 
-The compiler maps show 513,980 bytes in the reset image and 374,274
+The compiler maps show 514,046 bytes in the reset image and 375,564
 bytes in the desktop image before linking 77,178 bytes of graphics.
 Both report zero managed allocation sites. Guest Exec allocations are
 measured below.
@@ -33,92 +33,77 @@ The optional command test used a separate floppy with CopperShell
 The 640 × 256 PAL bitmap still has two bitplanes, 80 bytes per row and
 four colours. It uses 40,960 bytes. No screen or stream buffer was reduced.
 
-- **Service stacks.** The Classic filesystem task uses 5 KiB instead
-  of 6 KiB. The console and Intuition refresh tasks each use 2 KiB
-  instead of 3 KiB. Each active transfer uses a 4 KiB stack instead of
-  6 KiB. Nested copies already keep their traversal frames on the heap.
-  These sizes apply only to the CopperBench profile. Application, desktop,
-  CLI and supervisor stacks are unchanged.
-- **Worker placement.** CopperBench allocates the process and stack from
-  the high end when the entry point belongs to its desktop ROM bank and
-  the launcher supplies a job pointer. The resident desktop supplies no
-  job pointer. The test checks the live workers against the upper end of
-  the largest free range.
-- **Icon pages.** The outgoing page used to stay live while a second
-  1,360-byte page was scanned. The drawer now stores the outgoing artwork
-  in the cache and reuses the same page. Until the incoming rows reclaim
-  their artwork, the cache can hold up to one extra page of entries.
-  The desktop trims the cache to ten entries before loading missing icons.
-  The test checks the page address in both directions, icon addresses,
-  the cache limit and the absence of duplicate ownership.
-- **Sorted drawers.** A scan can use 1,024 temporary bytes at the high
-  end of the free list. The persistent copy holds just the populated
-  rows. The 13-row and 12-row fixtures use 368 and 340 bytes respectively
-  before alignment. The copy briefly overlaps the scan buffer. If memory
-  is low or the copy fails, further page turns can rescan the disk.
-- **Temporary allocations.** The desktop process tags, window specifications,
-  parent lookup and raw icon file data now use the high end of memory.
-  This keeps short-lived inputs separate from the process, windows and
-  decoded icons allocated while those inputs are live.
+- **Desktop vectors.** Eight desktop services now share a ROM entry
+  table sized for 142 Intuition slots. Exec still sees 267 writable
+  six-byte jumps in Chip RAM. Each service keeps one four-byte dispatcher
+  at the end of its private state. This removes unused reservations for
+  icon.library, gadtools.library, workbench.library and timer.device.
+  Intuition, Keymap, keyboard.device and console.device also avoid
+  building per-vector code and allocating four separate return blocks.
+  Graphics redirects still receive the graphics base in A6 and retain
+  their own dispatch code.
+- **Private state.** The icon, GadTools and timer bases each use 288
+  bytes before the dispatcher, including 32 bytes for the public name.
+  The larger services keep their existing state and offsets. Stack sizes,
+  the stream buffers and icon cache limits are unchanged.
+- **Verification.** At boot the test walks Exec's library and device
+  lists, checks both base sizes and every jump destination, and checks
+  the offset recorded by each unsupported vector.
 
 ## Measurements
 
-The clean main build at the revisions above supplied the baseline.
-The harness reads the guest Exec free list and checks bounds, coalescing,
-the free byte sum and the live screen bitmap. All memory sizes are bytes.
-Each pair shows **previous → updated**. Outside counts free bytes outside
-the largest contiguous block.
+The clean build at the revisions above supplied the baseline. Both
+builds used the same compiler revision. The test walks the guest free
+list and checks block bounds, coalescing, total bytes and bitmap geometry.
+Values are in bytes except for the block count. Each pair shows
+**previous → updated**. Outside counts free bytes outside the largest
+contiguous block.
 
 | Sampling point | Free | Largest block | Outside | Free blocks |
 | --- | ---: | ---: | ---: | ---: |
-| Packaged disk after EndCLI | 326,120 → 329,192 | 323,288 → 326,360 | 2,832 → 2,832 | 17 → 14 |
-| Two open drawers after icon edits | 318,768 → 321,840 | 306,792 → 309,736 | 11,976 → 12,104 | 21 → 18 |
-| Before queueing the two copies | 312,096 → 315,304 | 299,400 → 302,520 | 12,696 → 12,784 | 27 → 27 |
-| Two active copies | 283,120 → 287,784 | 279,800 → 284,752 | 3,320 → 3,032 | 28 → 28 |
-| After both copies and refresh | 312,168 → 315,240 | 301,960 → 302,816 | 10,208 → 12,424 | 31 → 30 |
-| AppWindow and nested transfer scenario | 278,088 → 285,232 | 274,552 → 279,816 | 3,536 → 5,416 | 31 → 27 |
-| RAM Disk merge | 301,504 → 304,576 | 288,048 → 300,120 | 13,456 → 4,456 | 35 → 30 |
+| Packaged disk after EndCLI | 329,192 → 336,296 | 326,360 → 333,440 | 2,832 → 2,856 | 14 → 15 |
+| Two open drawers after icon edits | 321,840 → 328,920 | 309,736 → 316,816 | 12,104 → 12,104 | 18 → 18 |
+| Before queueing the two copies | 315,304 → 322,384 | 302,520 → 309,600 | 12,784 → 12,784 | 27 → 27 |
+| Two active copies | 287,784 → 294,864 | 284,752 → 291,832 | 3,032 → 3,032 | 28 → 28 |
+| After both copies and refresh | 315,240 → 322,320 | 302,816 → 309,896 | 12,424 → 12,424 | 30 → 30 |
+| AppWindow and nested transfer scenario | 285,232 → 292,336 | 279,816 → 286,896 | 5,416 → 5,440 | 27 → 30 |
+| RAM Disk merge | 304,576 → 311,656 | 300,120 → 307,200 | 4,456 → 4,456 | 30 → 30 |
 
-Total free memory and the largest free block increased at all seven
-sampling points. The three smaller service stacks account for the full
-3,072-byte gain at idle. Two active copies gained 4,952 contiguous bytes
-and the RAM Disk merge gained 12,072. At cleanup the largest block gained
-856 bytes while free space outside it increased by 2,216 bytes. The
-combined scenario also had 1,880 more bytes outside its largest block.
+At idle the desktop returned 7,104 bytes to Exec. The largest free block
+grew by 7,080 bytes. An extra 24-byte free range accounts for the
+difference. The combined workload also had 24 more free bytes outside
+the largest block. With two active copies and after cleanup the amounts
+outside the largest block stayed unchanged. The change saves resident
+memory and removes four small tail allocations. The samples do not
+show a general reduction in fragmentation.
 
-An intermediate build left 20,664 bytes outside the largest block after
-both copies. The free list contained a 13,040-byte hole spanning both
-retired worker stacks below surviving Layers clip rectangles. Moving the
-worker processes to the high end restored coalescing there and passed
-the existing 16 KiB fragmentation check. Moving AsyncIO buffers as well
-gave the same cleanup result but cost 4,496 contiguous bytes while both
-workers were active. The final disk uses the original AsyncIO binary.
-
-The smallest leading zero regions in the cleared stacks were 1,550 bytes
-for the console, 1,581 for Intuition refresh, 3,181 for the filesystem
-task and 2,350 for a transfer worker. The tests check the actual stack
-bounds and require a 512-byte zero margin on sampled paths.
-These observations cannot establish worst-case stack use or long-term
-fragmentation.
+The desktop bank uses 1,290 more bytes and the reset bank uses 66 more
+bytes. The floppy image is byte-for-byte identical to the comparison
+build. The smallest sampled leading zero regions in the cleared stacks
+were 1,526 bytes across the console and RAM Disk handlers, 1,581 for
+Intuition refresh, 3,181 for
+the filesystem task and 2,350 for a transfer worker. The test requires
+a 512-byte margin on the sampled paths.
 
 ### Timings
 
-Starting the desktop took 592 emulator frames, returning to the CLI
-took 114 and restarting took 480. The previous build took 593, 114
-and 480 frames respectively. Recursive copying took 4,718 frames
-compared with 4,715 previously. These single runs include disk rotation
-and task scheduling.
+Starting the desktop took 591 emulator frames, returning to the CLI
+took 114 and restarting took 480. The previous build took 592, 114
+and 480 frames respectively. Recursive copying took 4,720 frames
+compared with 4,718 previously. These single runs include disk rotation
+and task scheduling. They do not establish worst-case latency, stack
+use or long-term fragmentation.
 
 ## Coverage and limits
 
 The paired-ROM suite ran 21 desktop cases, four trackdisk cases and
 one compiled AsyncIO guest.
 The Execute case also ran a second time with the optional CopperShell.
-There were 25 separate SDK binding cases and 12 layout, calendar and
-registration cases. All 64 executions across 63 distinct cases passed.
-The audit archive includes their TRX reports. Another 141 filesystem
-geometry and buffer instruction tests and 27 Exec bootstrap tests
-passed separately, along with nine DOS process publication tests.
+The remaining 214 host checks covered SDK bindings (25), layout,
+calendar and registration (12), filesystem geometry and buffers (141),
+Exec bootstrap (27) and DOS process publication (9). All 241 executions
+across 240 distinct cases passed with no skips. The audit archive
+includes their TRX reports.
 The CopperFS solution and sparse-storage replay require separate fixtures
 and are excluded from the CopperBench totals. Separate tests that need
 expanded memory and original Workbench applications are outside this
@@ -153,7 +138,7 @@ expanded memory and original Workbench applications are outside this
   The test checked each byte of the copy on the FFS image. Stay restored
   a missing-library prompt, then Cancel Transfer dismissed it without
   quitting. Other cases covered Retry and Cancel Transfers and Quit.
-- A WBStartup client held memory until 37,400 bytes remained available.
+- A WBStartup client held memory until 44,480 bytes remained available.
   The job stayed queued for 100 frames. Releasing 64 KiB via Tools started
   the worker with a 512-byte chunk. The second release returned the rest.
   The drawer showed the expected 1,301-byte copy.

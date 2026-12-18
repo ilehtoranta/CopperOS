@@ -120,6 +120,13 @@ the free list for temporary window stacks. The Classic filesystem task
 uses 5 KiB. The console, Intuition refresh service and RAM Disk handler
 each use 2 KiB. The desktop process keeps its 6,000-byte stack.
 
+Eight CopperBench services share a ROM table for native calls. Their
+public jump vectors remain writable in Chip RAM for Exec SetFunction.
+Each library or device keeps its state and a four-byte dispatcher pointer.
+The separate graphics redirects still use their own code because the
+caller passes the graphics base. The [memory audit](CopperBenchResults.md)
+compares total and contiguous Chip RAM before and after the change.
+
 The floppy driver keeps a raw DMA buffer and one decoded track. The
 CPU copies verified sectors directly between that track and the caller's
 buffer. This saves 5,632 bytes on a double-density drive. The Classic
