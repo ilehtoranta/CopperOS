@@ -127,6 +127,12 @@ The separate graphics redirects still use their own code because the
 caller passes the graphics base. The [memory audit](CopperBenchResults.md)
 compares total and contiguous Chip RAM before and after the change.
 
+During a window update, Layers uses the high end of memory for the
+temporary clip partition, pixel plan and scratch rectangles. Published
+ClipRects and damage regions use the low end. Drawer selections and
+manual positions also stay at the low end, so the high end can coalesce
+after worker stacks and scan buffers are released.
+
 The floppy driver keeps a raw DMA buffer and one decoded track. The
 CPU copies verified sectors directly between that track and the caller's
 buffer. This saves 5,632 bytes on a double-density drive. The Classic

@@ -4,95 +4,99 @@
 
 The target was a PAL OCS A500 with a 68000, 524,288 bytes of Chip RAM,
 zero Slow RAM and zero Fast RAM in the lightweight emulator. Isolated
-checkouts used CopperOS `c3b41017`, CopperStart `67123b46`,
-CopperSharp68k `3e7e2649`, CopperFS `b2e92ed0` and CopperScreen
-`9cb8f486`. This build includes the CopperStart changes in the archive and
+checkouts used CopperOS `9ea5b721`, CopperStart `c748cf03`,
+CopperSharp68k `9e9cf224`, CopperFS `b2e92ed0` and CopperScreen
+`5f2cc141`. This build includes the CopperStart changes in the archive and
 updated CopperOS documentation. The two banks use the CopperBench
 profile and Classic OFS/FFS.
 
 | Image | Bytes | SHA-256 |
 | --- | ---: | --- |
-| Reset ROM | 524,288 | `5d2349693aa14febf651d888381438341c8262ab36f1e213e16e0a277f0b0e37` |
-| Desktop ROM | 524,288 | `e9aa530e11f3b3979e8e3cbc71020c802a4052217074a12172852376cfd57b1f` |
-| CopperBench.adf | 901,120 | `7b610ac10a809453bf5518e4ea89d10f02a2f8c6b055c729a407e801c96aaa1b` |
+| Reset ROM | 524,288 | `e1cfb4ced15b6b931c13668e5994941220f4f4ed42992508c9b58325fff24649` |
+| Desktop ROM | 524,288 | `26faade80bc6ac0c9ef3e923a95126c92c58a4af4e8f4c704efcc437731b7de6` |
+| CopperBench.adf | 901,120 | `2890d6185ded01ce3dd43046c35cdb0d607c4a77b25b4883853456c8fec304df` |
 
-The compiler maps show 514,046 bytes in the reset image and 375,564
-bytes in the desktop image before linking 77,178 bytes of graphics.
+The compiler maps show 494,246 bytes in the reset image and 369,194
+bytes in the desktop image before linking 76,982 bytes of graphics.
 Both report zero managed allocation sites. Guest Exec allocations are
 measured below.
 
 The original boot checksum passed. The filesystem verifier checked a
 private copy with a normalized boot block. All four files matched their
-inputs by hash. The minimal disk contains LoadWB (292 bytes), CopperInfo
-(2,736 bytes), asyncio.library (6,940 bytes) and Startup-Sequence (16 bytes).
+inputs by hash. The minimal disk contains LoadWB (288 bytes), CopperInfo
+(2,736 bytes), asyncio.library (6,880 bytes) and Startup-Sequence (16 bytes).
 The optional command test used a separate floppy with CopperShell
-(161,808 bytes) installed in L:.
+(153,724 bytes) installed in L:.
 
 ## Allocation audit
 
 The 640 × 256 PAL bitmap still has two bitplanes, 80 bytes per row and
 four colours. It uses 40,960 bytes. No screen or stream buffer was reduced.
 
-- **Desktop vectors.** Eight desktop services now share a ROM entry
-  table sized for 142 Intuition slots. Exec still sees 267 writable
-  six-byte jumps in Chip RAM. Each service keeps one four-byte dispatcher
-  at the end of its private state. This removes unused reservations for
-  icon.library, gadtools.library, workbench.library and timer.device.
-  Intuition, Keymap, keyboard.device and console.device also avoid
-  building per-vector code and allocating four separate return blocks.
-  Graphics redirects still receive the graphics base in A6 and retain
-  their own dispatch code.
-- **Private state.** The icon, GadTools and timer bases each use 288
-  bytes before the dispatcher, including 32 bytes for the public name.
-  The larger services keep their existing state and offsets. Stack sizes,
-  the stream buffers and icon cache limits are unchanged.
-- **Verification.** At boot the test walks Exec's library and device
-  lists, checks both base sizes and every jump destination, and checks
-  the offset recorded by each unsupported vector.
+- **Window updates.** The previous build left 6,232 and 4,624 byte gaps
+  after two copies. Seven live ClipRects separated those gaps. Four
+  owned damage regions followed them. The guest memory dump showed
+  temporary partition and pixel data in the freed ranges. CopperBench
+  now allocates the clip partition, pixel plan and four scratch arrays
+  from the high end of Chip RAM. Published rectangles and damage regions
+  keep their normal placement. Allocation sizes, clearing, retirement
+  and rollback rules are unchanged.
+- **Selections.** The last 72 bytes of Chip RAM held three selected names
+  after the copies. Drawer selections and manual positions can outlive
+  workers. They now use the same end as the drawer. Select Contents
+  takes its scan buffer from the temporary end.
+- **Resident state.** The desktop keyboard base ends after the 768-byte
+  keyboard state. The keymap base covers both tables, the resource,
+  aliases and names. The console keeps 16 bytes at offset 256 for its
+  name. The shared menu strip contains 31 commands and submenu entries
+  plus one Tools paging slot. The test checks the installed base sizes,
+  dispatcher pointers and all 267 vector slots.
 
 ## Measurements
 
-The clean build at the revisions above supplied the baseline. Both
-builds used the same compiler revision. The test walks the guest free
-list and checks block bounds, coalescing, total bytes and bitmap geometry.
-Values are in bytes except for the block count. Each pair shows
-**previous → updated**. Outside counts free bytes outside the largest
-contiguous block.
+The baseline used the previous clean CopperStart `3f49917d` build and
+the same other four revisions. The updated build also includes the
+intervening Utility change. Each pair shows **previous → updated**.
+The test reads the guest Exec free list and checks bounds, coalescing,
+total bytes and screen geometry. Values are bytes except for the block
+count. Outside counts free bytes outside the largest contiguous block.
 
 | Sampling point | Free | Largest block | Outside | Free blocks |
 | --- | ---: | ---: | ---: | ---: |
-| Packaged disk after EndCLI | 329,192 → 336,296 | 326,360 → 333,440 | 2,832 → 2,856 | 14 → 15 |
-| Two open drawers after icon edits | 321,840 → 328,920 | 309,736 → 316,816 | 12,104 → 12,104 | 18 → 18 |
-| Before queueing the two copies | 315,304 → 322,384 | 302,520 → 309,600 | 12,784 → 12,784 | 27 → 27 |
-| Two active copies | 287,784 → 294,864 | 284,752 → 291,832 | 3,032 → 3,032 | 28 → 28 |
-| After both copies and refresh | 315,240 → 322,320 | 302,816 → 309,896 | 12,424 → 12,424 | 30 → 30 |
-| AppWindow and nested transfer scenario | 285,232 → 292,336 | 279,816 → 286,896 | 5,416 → 5,440 | 27 → 30 |
-| RAM Disk merge | 304,576 → 311,656 | 300,120 → 307,200 | 4,456 → 4,456 | 30 → 30 |
+| Packaged disk after EndCLI | 336,272 → 336,728 | 333,456 → 333,832 | 2,816 → 2,896 | 14 → 14 |
+| Two open drawers after icon edits | 329,080 → 329,536 | 316,832 → 325,568 | 12,248 → 3,968 | 18 → 21 |
+| Before queueing the two copies | 322,280 → 322,736 | 310,040 → 318,968 | 12,240 → 3,768 | 25 → 24 |
+| Two active copies | 294,920 → 295,376 | 292,488 → 292,168 | 2,432 → 3,208 | 26 → 28 |
+| After both copies and refresh | 322,376 → 322,832 | 306,056 → 314,728 | 16,320 → 8,104 | 27 → 28 |
+| AppWindow and nested transfer scenario | 292,392 → 292,848 | 286,984 → 291,216 | 5,408 → 1,632 | 25 → 30 |
+| RAM Disk merge | 311,712 → 312,168 | 307,272 → 307,896 | 4,440 → 4,272 | 27 → 28 |
 
-At idle the desktop returned 7,104 bytes to Exec. The largest free block
-grew by 7,080 bytes. An extra 24-byte free range accounts for the
-difference. The combined workload also had 24 more free bytes outside
-the largest block. With two active copies and after cleanup the amounts
-outside the largest block stayed unchanged. The change saves resident
-memory and removes four small tail allocations. The samples do not
-show a general reduction in fragmentation.
+After cleanup the largest block reached the top of Chip RAM and grew
+by 8,672 bytes. The bytes outside it fell from 16,320 to 8,104 even
+though the free list contained one more block. Repeating the transfer
+case produced the same three readings. The test now requires less than
+12 KiB outside the largest block with two drawers, before the copies
+and after cleanup. It also checks the high end after cleanup.
 
-The desktop bank uses 1,290 more bytes and the reset bank uses 66 more
-bytes. The floppy image is byte-for-byte identical to the comparison
-build. The smallest sampled leading zero regions in the cleared stacks
-were 1,526 bytes across the console and RAM Disk handlers, 1,581 for
-Intuition refresh, 3,181 for
-the filesystem task and 2,350 for a transfer worker. The test requires
-a 512-byte margin on the sampled paths.
+The new post-transfer block starts at $33298 and extends to $80000
+(exclusive). The largest remaining gap below it is 2,152 bytes. Live
+ClipRects and damage records still occupy the area above that gap.
+This measurement covers the two-copy fixture and does not prove that
+other sequences will leave the same free space.
+
+The largest block was 320 bytes smaller with both copies in progress.
+At idle the desktop gained 456 free bytes, with 80 additional bytes
+outside the largest block. The desktop ROM uses 40 more bytes. The
+reset ROM and disk are byte-for-byte identical to the comparison build.
 
 ### Timings
 
-Starting the desktop took 591 emulator frames, returning to the CLI
-took 114 and restarting took 480. The previous build took 592, 114
-and 480 frames respectively. Recursive copying took 4,720 frames
-compared with 4,718 previously. These single runs include disk rotation
-and task scheduling. They do not establish worst-case latency, stack
-use or long-term fragmentation.
+Starting the desktop took 584 emulator frames, returning to the CLI
+took 108 and restarting took 471. The previous build took 584, 107
+and 471 frames respectively. Recursive copying took 4,681 frames
+compared with 4,683 previously. These runs include disk rotation and
+task scheduling. They do not establish worst-case latency, stack use
+or long-term fragmentation.
 
 ## Coverage and limits
 
@@ -103,7 +107,9 @@ The remaining 214 host checks covered SDK bindings (25), layout,
 calendar and registration (12), filesystem geometry and buffers (141),
 Exec bootstrap (27) and DOS process publication (9). All 241 executions
 across 240 distinct cases passed with no skips. The audit archive
-includes their TRX reports.
+includes their TRX reports. A separate run of the CopperStart.Exec.Tests
+Layers cases passed all 599 checks with `-p:CopperStartCopperBench=true`
+and `--filter FullyQualifiedName~CopperStart.Exec.Tests.Layers`.
 The CopperFS solution and sparse-storage replay require separate fixtures
 and are excluded from the CopperBench totals. Separate tests that need
 expanded memory and original Workbench applications are outside this
@@ -138,7 +144,7 @@ expanded memory and original Workbench applications are outside this
   The test checked each byte of the copy on the FFS image. Stay restored
   a missing-library prompt, then Cancel Transfer dismissed it without
   quitting. Other cases covered Retry and Cancel Transfers and Quit.
-- A WBStartup client held memory until 44,480 bytes remained available.
+- A WBStartup client held memory until 44,936 bytes remained available.
   The job stayed queued for 100 frames. Releasing 64 KiB via Tools started
   the worker with a 512-byte chunk. The second release returned the rest.
   The drawer showed the expected 1,301-byte copy.
@@ -167,7 +173,11 @@ for the additional checks.
 FullyQualifiedName~CopperBenchLayoutTests|FullyQualifiedName~RegistrationBorrowsCallerObjectsAndRemovalFreesOnlyItsOwnRecord|FullyQualifiedName~CompiledClosedWorkbenchAppIconEntryReturnsNativeFailureWithoutAllocating
 ```
 
-For the filesystem checks, run the same project with this filter.
+For the 141 host filesystem checks, use a separate artifacts directory
+and add `-p:CopperStartNativeSfsWrites=true` to the same test project
+with the filter below. The default Classic project omits the write
+queue exercised by the buffer probes. Keep the emulator build on
+Classic OFS/FFS.
 
 ```text
 FullyQualifiedName~FileSystemGeometryInstructionTests|FullyQualifiedName~NativeFileSystemBufferInstructionTests
